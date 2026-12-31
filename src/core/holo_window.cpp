@@ -1,0 +1,112 @@
+#include "core/holo_window.h"
+
+namespace vra {
+namespace {
+
+constexpr float kNear = 0.03f;
+constexpr float kFar = 3.0f;
+constexpr float kPointMargin = 0.014f;  // Fingerdicke rund um die Gelenkpunkte
+constexpr float kCuffLength = 0.085f;
+
+template <class Fn>
+void forEachPoint(const Hand& hand, Fn&& fn) {
+    for (const auto& finger : hand.joints)
+        for (const Vec3& p : finger) fn(p, kPointMargin);
+    const Vec3 toElbow = normalizeOr(hand.elbow - hand.wrist, {0, 0, 1});
+    fn(hand.wrist, 0.035f);
+    fn(hand.wrist + toElbow * kCuffLength, 0.035f);
+}
+
+}  // namespace
+
+// Schnitt des Sehstrahls mit der Fensterebene in Metern entlang der Fensterachsen.
+bool HoloWindow::project(Vec3 eye, Vec3 point, float& u, float& v, float& scale) const {
+    const Quat inv = conjugate(pose.q);
+    const Vec3 e = rotate(inv, eye - pose.p);
+    const Vec3 p = rotate(inv, point - pose.p);
+    const float depth = e.z - p.z;
+    if (e.z < 0.05f || depth < kNear) return false;
+    scale = e.z / depth;
+    u = e.x + (p.x - e.x) * scale;
+    v = e.y + (p.y - e.y) * scale;
+    return true;
+}
+
+bool HoloWindow::fits(const Hand& hand, const Vec3 (&eyes)[2]) const {
+    if (halfSize <= 0) return false;
+    const Vec3 normal = rotate(pose.q, {0, 0, 1});
+    float largest = 0;
+    for (const Vec3& eye : eyes) {
+        // Nicht zu schräg auf das Fenster schauen, sonst sinkt die Auflösung.
+        if (dot(normalizeOr(eye - pose.p, normal), normal) < 0.88f) return false;
+        bool ok = true;
+        forEachPoint(hand, [&](Vec3 p, float margin) {
+            float u, v, s;
+            if (!project(eye, p, u, v, s)) {
+                ok = false;
+                return;
+            }
+            largest = std::max({largest, std::fabs(u) + margin * s, std::fabs(v) + margin * s});
+        });
+        if (!ok) return false;
+    }
+    if (largest > halfSize * 0.98f || largest < halfSize * 0.45f) return false;
+    // Fenster soll in der Tiefe bei der Hand bleiben.
+    return std::fabs(dot(hand.palm - pose.p, normal)) < 0.12f;
+}
+
+bool HoloWindow::update(const Hand& hand, const Vec3 (&eyes)[2]) {
+    if (fits(hand, eyes)) return false;
+
+    Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+    forEachPoint(hand, [&](Vec3 p, float) {
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+    });
+    const Vec3 mid = lerp(eyes[0], eyes[1], 0.5f);
+    pose.p = lerp(lo, hi, 0.5f);
+    const Vec3 z = normalizeOr(mid - pose.p, {0, 0, 1});
+    const Vec3 x = normalizeOr(cross({0, 1, 0}, z), {1, 0, 0});
+    pose.q = fromAxes(x, cross(z, x), z);
+
+    float largest = 0.05f;
+    for (const Vec3& eye : eyes) {
+        forEachPoint(hand, [&](Vec3 p, float margin) {
+            float u, v, s;
+            if (!project(eye, p, u, v, s)) return;
+            largest = std::max({largest, std::fabs(u) + margin * s, std::fabs(v) + margin * s});
+        });
+    }
+    // Reserve für Bewegung; die Obergrenze greift, wenn die Hand fast das Gesicht berührt.
+    halfSize = std::min(largest * 1.25f, 0.6f);
+    return true;
+}
+
+bool HoloWindow::projection(Vec3 eye, Mat44& out) const {
+    const Vec3 x = rotate(pose.q, {1, 0, 0}), y = rotate(pose.q, {0, 1, 0}), z = rotate(pose.q, {0, 0, 1});
+    const Vec3 e = rotate(conjugate(pose.q), eye - pose.p);
+    if (e.z < 0.05f) return false;
+    // Blickrichtung ist -z des Fensters; Rand des Fensters bestimmt das (schiefe) Sichtfeld.
+    const float sx = e.z / halfSize, sy = e.z / halfSize;
+    const float ox = e.x / halfSize, oy = e.y / halfSize;
+    const float a = kFar / (kNear - kFar), b = kNear * kFar / (kNear - kFar);
+    const Vec3 axis[3] = {x, y, z};
+    float view[3][4];
+    for (int i = 0; i < 3; ++i) {
+        view[i][0] = axis[i].x;
+        view[i][1] = axis[i].y;
+        view[i][2] = axis[i].z;
+        view[i][3] = -dot(axis[i], eye);
+    }
+    for (int j = 0; j < 4; ++j) {
+        const float w = j == 3 ? 1.0f : 0.0f;
+        // Nach der Division durch w = -vz liegen die Fensterränder genau bei ±1.
+        out.m[0][j] = sx * view[0][j] - ox * view[2][j];
+        out.m[1][j] = sy * view[1][j] - oy * view[2][j];
+        out.m[2][j] = a * view[2][j] + b * w;
+        out.m[3][j] = -view[2][j];
+    }
+    return true;
+}
+
+}  // namespace vra

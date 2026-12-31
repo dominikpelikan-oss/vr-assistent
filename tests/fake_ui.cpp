@@ -1,0 +1,48 @@
+// Attrappe des iRacing-Hauptmenüs (iRacingUI.exe): ein Fenster mit erkennbarem Inhalt.
+#include <windows.h>
+
+static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_PAINT) {
+        PAINTSTRUCT ps;
+        const HDC dc = BeginPaint(window, &ps);
+        RECT r;
+        GetClientRect(window, &r);
+        const HBRUSH back = CreateSolidBrush(RGB(20, 40, 90)), button = CreateSolidBrush(RGB(230, 60, 40));
+        FillRect(dc, &r, back);
+        const RECT b{40, 300, 340, 380};
+        FillRect(dc, &b, button);
+        DeleteObject(back);
+        DeleteObject(button);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(255, 255, 255));
+        const HFONT font = CreateFontW(64, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Arial");
+        const HGDIOBJ old = SelectObject(dc, font);
+        TextOutW(dc, 40, 60, L"iRacing Hauptmen\u00fc", 17);
+        TextOutW(dc, 80, 306, L"Test Drive", 10);
+        SelectObject(dc, old);
+        DeleteObject(font);
+        EndPaint(window, &ps);
+        return 0;
+    }
+    if (message == WM_TIMER) DestroyWindow(window);
+    if (message == WM_DESTROY) PostQuitMessage(0);
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = proc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"FakeIRacingUI";
+    RegisterClassW(&wc);
+    const HWND window = CreateWindowW(wc.lpszClassName, L"iRacing", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 900, 560,
+                                      nullptr, nullptr, instance, nullptr);
+    SetTimer(window, 1, 120'000, nullptr);  // beendet sich zur Sicherheit selbst
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}

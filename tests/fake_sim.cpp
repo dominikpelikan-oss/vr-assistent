@@ -1,0 +1,194 @@
+// Attrappe von iRacing (wird als iRacingSim64DX11.exe gebaut): kleine OpenXR-Anwendung mit
+// Direct3D 11. Prüft nebenbei, dass die Layer den Direct3D-Zustand des Spiels nicht verändert.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "win/xr_api.h"
+
+using namespace vra;
+
+static FILE* g_out = stdout;
+static int g_failures = 0;
+
+#define EXPECT(cond, ...)                      \
+    do {                                       \
+        if (!(cond)) {                         \
+            std::fprintf(g_out, "FEHLER: ");   \
+            std::fprintf(g_out, __VA_ARGS__);  \
+            std::fputc('\n', g_out);           \
+            std::fflush(g_out);                \
+            ++g_failures;                      \
+        }                                      \
+    } while (0)
+
+#define REQUIRE_XR(call)                                                            \
+    do {                                                                            \
+        const XrResult r = (call);                                                  \
+        if (XR_FAILED(r)) {                                                         \
+            std::fprintf(g_out, "ABBRUCH: %s = %d\n", #call, r);                    \
+            std::fclose(g_out);                                                     \
+            return 2;                                                               \
+        }                                                                           \
+    } while (0)
+
+int main(int argc, char** argv) {
+    const int frames = argc > 1 ? std::atoi(argv[1]) : 90;
+    if (argc > 2) g_out = std::fopen(argv[2], "w");
+    if (!g_out) return 3;
+
+    const char* extensions[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
+    XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
+    std::strcpy(info.applicationInfo.applicationName, "iRacing-Attrappe");
+    info.applicationInfo.apiVersion = XR_API_VERSION_1_0;
+    info.enabledExtensionCount = 1;
+    info.enabledExtensionNames = extensions;
+    XrInstance instance;
+    REQUIRE_XR(xrCreateInstance(&info, &instance));
+    XrApi api;
+    EXPECT(api.load(instance, xrGetInstanceProcAddr), "Funktionen fehlen");
+
+    XrSystemGetInfo systemInfo{XR_TYPE_SYSTEM_GET_INFO};
+    systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+    XrSystemId system;
+    REQUIRE_XR(xrGetSystem(instance, &systemInfo, &system));
+    PFN_xrGetD3D11GraphicsRequirementsKHR requirements;
+    REQUIRE_XR(xrGetInstanceProcAddr(instance, "xrGetD3D11GraphicsRequirementsKHR",
+                                     reinterpret_cast<PFN_xrVoidFunction*>(&requirements)));
+    XrGraphicsRequirementsD3D11KHR required{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
+    REQUIRE_XR(requirements(instance, system, &required));
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    HRESULT hr = E_FAIL;
+    for (const auto type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
+        if (FAILED(hr)) hr = D3D11CreateDevice(nullptr, type, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context);
+    }
+    if (FAILED(hr)) {
+        std::fprintf(g_out, "ABBRUCH: Direct3D 0x%08lX\n", hr);
+        return 2;
+    }
+
+    XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};
+    binding.device = device.Get();
+    XrSessionCreateInfo sessionInfo{XR_TYPE_SESSION_CREATE_INFO, &binding};
+    sessionInfo.systemId = system;
+    XrSession session;
+    REQUIRE_XR(api.CreateSession(instance, &sessionInfo, &session));
+    XrReferenceSpaceCreateInfo spaceInfo{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+    spaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    spaceInfo.poseInReferenceSpace = toXr({});
+    XrSpace space;
+    REQUIRE_XR(api.CreateReferenceSpace(session, &spaceInfo, &space));
+    {
+        Swapchain eyes[2];
+        for (Swapchain& s : eyes) EXPECT(s.create(api, session, 512, 512), "Swapchain");
+
+        // Auffälliger Zustand, der nach xrEndFrame unverändert sein muss.
+        ComPtr<ID3D11Texture2D> own;
+        ComPtr<ID3D11RenderTargetView> ownView;
+        ComPtr<ID3D11Buffer> ownBuffer;
+        const CD3D11_TEXTURE2D_DESC ownDesc(DXGI_FORMAT_R8G8B8A8_UNORM, 64, 32, 1, 1, D3D11_BIND_RENDER_TARGET);
+        device->CreateTexture2D(&ownDesc, nullptr, &own);
+        device->CreateRenderTargetView(own.Get(), nullptr, &ownView);
+        const CD3D11_BUFFER_DESC bufferDesc(256, D3D11_BIND_CONSTANT_BUFFER | 0);
+        device->CreateBuffer(&bufferDesc, nullptr, &ownBuffer);
+
+        bool running = false, done = false;
+        int submitted = 0;
+        while (!done) {
+            XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+            while (api.PollEvent(instance, &event) == XR_SUCCESS) {
+                if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+                    const auto state = reinterpret_cast<const XrEventDataSessionStateChanged&>(event).state;
+                    if (state == XR_SESSION_STATE_READY) {
+                        XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
+                        begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+                        REQUIRE_XR(api.BeginSession(session, &begin));
+                        running = true;
+                    } else if (state == XR_SESSION_STATE_STOPPING) {
+                        api.EndSession(session);
+                        running = false;
+                    } else if (state == XR_SESSION_STATE_EXITING) {
+                        done = true;
+                    }
+                }
+                event = {XR_TYPE_EVENT_DATA_BUFFER};
+            }
+            if (!running) {
+                Sleep(5);
+                continue;
+            }
+            XrFrameState frame{XR_TYPE_FRAME_STATE};
+            REQUIRE_XR(api.WaitFrame(session, nullptr, &frame));
+            REQUIRE_XR(api.BeginFrame(session, nullptr));
+
+            XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
+            locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+            locate.displayTime = frame.predictedDisplayTime;
+            locate.space = space;
+            XrViewState viewState{XR_TYPE_VIEW_STATE};
+            XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+            uint32_t count = 0;
+            REQUIRE_XR(api.LocateViews(session, &locate, &viewState, 2, &count, views));
+
+            XrCompositionLayerProjectionView layerViews[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
+                                                              {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+            for (int i = 0; i < 2; ++i) {
+                ID3D11Texture2D* texture = eyes[i].acquire();
+                EXPECT(texture, "kein Bild");
+                const CD3D11_RENDER_TARGET_VIEW_DESC desc(D3D11_RTV_DIMENSION_TEXTURE2D, eyes[i].format());
+                ComPtr<ID3D11RenderTargetView> view;
+                device->CreateRenderTargetView(texture, &desc, &view);
+                const float cockpit[4] = {0.10f, 0.13f, 0.11f, 1};
+                context->ClearRenderTargetView(view.Get(), cockpit);
+                eyes[i].release();
+                layerViews[i].pose = views[i].pose;
+                layerViews[i].fov = views[i].fov;
+                layerViews[i].subImage = eyes[i].subImage();
+            }
+            XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+            projection.space = space;
+            projection.viewCount = 2;
+            projection.views = layerViews;
+            const XrCompositionLayerBaseHeader* layers[] = {reinterpret_cast<XrCompositionLayerBaseHeader*>(&projection)};
+
+            const D3D11_VIEWPORT viewport{3, 5, 17, 19, 0.25f, 0.75f};
+            context->RSSetViewports(1, &viewport);
+            context->OMSetRenderTargets(1, ownView.GetAddressOf(), nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP);
+            context->PSSetConstantBuffers(0, 1, ownBuffer.GetAddressOf());
+
+            XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
+            end.displayTime = frame.predictedDisplayTime;
+            end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+            end.layerCount = 1;
+            end.layers = layers;
+            const XrResult result = api.EndFrame(session, &end);
+            EXPECT(XR_SUCCEEDED(result), "xrEndFrame = %d", result);
+            EXPECT(end.layerCount == 1 && end.layers == layers, "XrFrameEndInfo des Spiels wurde verändert");
+
+            D3D11_VIEWPORT after{};
+            UINT viewports = 1;
+            context->RSGetViewports(&viewports, &after);
+            ComPtr<ID3D11RenderTargetView> target;
+            context->OMGetRenderTargets(1, &target, nullptr);
+            D3D11_PRIMITIVE_TOPOLOGY topology;
+            context->IAGetPrimitiveTopology(&topology);
+            ComPtr<ID3D11Buffer> buffer;
+            context->PSGetConstantBuffers(0, 1, &buffer);
+            EXPECT(!std::memcmp(&after, &viewport, sizeof(after)), "Viewport verändert (Bild %d)", submitted);
+            EXPECT(target == ownView, "Renderziel verändert (Bild %d)", submitted);
+            EXPECT(topology == D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP, "Topologie verändert (Bild %d)", submitted);
+            EXPECT(buffer == ownBuffer, "Konstantenpuffer verändert (Bild %d)", submitted);
+            if (++submitted == frames) REQUIRE_XR(api.RequestExitSession(session));
+        }
+        std::fprintf(g_out, "Bilder: %d\n", submitted);
+    }
+    api.DestroySpace(space);
+    EXPECT(XR_SUCCEEDED(api.DestroySession(session)), "xrDestroySession");
+    EXPECT(XR_SUCCEEDED(xrDestroyInstance(instance)), "xrDestroyInstance");
+    std::fprintf(g_out, g_failures ? "%d Fehler\n" : "OK\n", g_failures);
+    std::fclose(g_out);
+    return g_failures ? 1 : 0;
+}

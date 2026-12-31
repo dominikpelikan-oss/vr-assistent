@@ -1,0 +1,112 @@
+#include "core/config.h"
+
+#include <charconv>
+#include <cmath>
+#include <sstream>
+#include <type_traits>
+
+namespace vra {
+namespace {
+
+std::string trim(const std::string& s) {
+    const auto a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return {};
+    return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+}
+
+// Beschreibt jedes Feld genau einmal; Lesen und Schreiben laufen über dieselbe Liste.
+// Zahlen gehen über from_chars/to_chars, damit ein deutsches Gebietsschema (Komma)
+// im Prozess von iRacing die Datei nicht verfälschen kann.
+template <class Visitor>
+void visit(Config& c, Visitor&& v) {
+    const auto choice = [&v](const char* name, auto& field) {
+        int value = static_cast<int>(field);
+        v(name, value, 0, 1);
+        field = static_cast<std::decay_t<decltype(field)>>(value);
+    };
+
+    choice("sensor_position", c.mount.type);
+    v("sensor_x_mm", c.mount.xMm, -1000.f, 1000.f);
+    v("sensor_y_mm", c.mount.yMm, -1500.f, 1000.f);
+    v("sensor_z_mm", c.mount.zMm, -1500.f, 1000.f);
+    v("sensor_tilt_down_deg", c.mount.tiltDownDeg, -90.f, 90.f);
+    v("sensor_yaw_deg", c.mount.yawDeg, -180.f, 180.f);
+    v("sensor_roll_deg", c.mount.rollDeg, -180.f, 180.f);
+    v("sensor_flipped", c.mount.flipped);
+
+    v("hands_enabled", c.hands.enabled);
+    choice("hands_mode", c.hands.mode);
+    v("hands_resolution", c.hands.resolution, 256, 2048);
+    v("hands_opacity", c.hands.opacity, 0.1f, 1.f);
+    v("hands_brightness", c.hands.brightness, 0.05f, 2.f);
+    v("hands_color_r", c.hands.color[0], 0.f, 1.f);
+    v("hands_color_g", c.hands.color[1], 0.f, 1.f);
+    v("hands_color_b", c.hands.color[2], 0.f, 1.f);
+    v("hands_prediction_ms", c.hands.predictionMs, 0.f, 50.f);
+
+    v("menu_automatic", c.panel.automatic);
+    choice("menu_source", c.panel.source);
+    v("menu_distance_m", c.panel.distanceM, 0.5f, 5.f);
+    v("menu_width_m", c.panel.widthM, 0.4f, 6.f);
+    v("menu_height_m", c.panel.heightM, -1.5f, 1.5f);
+    v("menu_keep_mouse_inside", c.panel.keepMouseInside);
+}
+
+struct Reader {
+    const std::string& key;
+    const std::string& value;
+
+    template <class T>
+    void operator()(const char* name, T& field, T lo, T hi) const {
+        if (key != name) return;
+        T parsed{};
+        const char* end = value.data() + value.size();
+        const auto [ptr, ec] = std::from_chars(value.data(), end, parsed);
+        if (ec != std::errc{} || ptr != end || !std::isfinite(static_cast<double>(parsed))) return;
+        field = parsed < lo ? lo : (parsed > hi ? hi : parsed);
+    }
+    void operator()(const char* name, bool& field) const {
+        if (key != name) return;
+        if (value == "1") field = true;
+        if (value == "0") field = false;
+    }
+};
+
+struct Writer {
+    std::string& out;
+
+    template <class T>
+    void operator()(const char* name, T& field, T, T) const {
+        char buf[64];
+        const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), field);
+        out += std::string(name) + " = " + std::string(buf, ptr) + "\n";
+    }
+    void operator()(const char* name, bool& field) const {
+        out += std::string(name) + " = " + (field ? "1" : "0") + "\n";
+    }
+};
+
+}  // namespace
+
+Config Config::parse(const std::string& text) {
+    Config c;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = trim(line.substr(0, eq));
+        const std::string value = trim(line.substr(eq + 1));
+        visit(c, Reader{key, value});
+    }
+    return c;
+}
+
+std::string Config::serialize() const {
+    std::string out = "# VR-Assistent. Wird vom Programm geschrieben und von der Layer in iRacing gelesen.\n";
+    Config copy = *this;
+    visit(copy, Writer{out});
+    return out;
+}
+
+}  // namespace vra

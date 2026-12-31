@@ -1,0 +1,11 @@
+{
+    "file_format_version": "1.0.0",
+    "api_layer": {
+        "name": "XR_APILAYER_NOVENDOR_vr_assistent_hands",
+        "library_path": ".\\VrAssistentLayer.dll",
+        "api_version": "1.0",
+        "implementation_version": "1",
+        "description": "VR-Assistent: Ultraleap-Hände in iRacing",
+        "disable_environment": "DISABLE_XR_APILAYER_NOVENDOR_vr_assistent_hands"
+    }
+}

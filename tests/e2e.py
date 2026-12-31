@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Gesamttest ohne Brille, Sensor und iRacing.
+
+Spielt den echten Ablauf mit nachgebauten Gegenstellen durch: Layer einrichten, Menü in der
+Brille, Übergabe an die Simulation, Hände im Rennen, Rückkehr ins Menü, Layer entfernen.
+
+ACHTUNG: Verändert Registry und Programmordner (OpenXR-Laufzeit, LeapC.dll). Nur auf
+Wegwerf-Systemen ausführen (CI oder eigenes Wine-Präfix).
+
+    python tests/e2e.py <Build-Ordner> <Ausgabe-Ordner>
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+build, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+tests = build / "tests"
+out.mkdir(parents=True, exist_ok=True)
+wine = None if os.name == "nt" else "wine"
+prefix = Path(os.environ.get("WINEPREFIX", Path.home() / ".wine")) / "drive_c"
+program_files = Path(os.environ["ProgramW6432"]) if not wine else prefix / "Program Files"
+app_data = (Path(os.environ["LOCALAPPDATA"]) if not wine else
+            next((prefix / "users").glob("[!P]*")) / "AppData" / "Local") / "VR-Assistent"
+leap_dll = program_files / "Ultraleap/LeapSDK/lib/x64/LeapC.dll"
+installed = program_files / "VR-Assistent"
+OPENXR = r"HKLM\SOFTWARE\Khronos\OpenXR\1"
+failures = []
+
+
+def win(path):
+    return str(path) if not wine else "Z:" + str(path).replace("/", "\\")
+
+
+def start(exe, *args, **env):
+    command = ([wine] if wine else []) + [str(exe), *map(str, args)]
+    return subprocess.Popen(command, env={**os.environ, "MOCK_OUT": win(out), **env},
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run(exe, *args, timeout=60, **env):
+    return start(exe, *args, **env).wait(timeout)
+
+
+def reg(*args):
+    command = ([wine] if wine else []) + ["reg", *args]
+    return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+
+
+def check(ok, text):
+    print(("  ok      " if ok else "  FEHLER  ") + text, flush=True)
+    if not ok:
+        failures.append(text)
+
+
+def read(path):
+    return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+
+def wait_for(condition, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if condition():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def simulate(name, exe=tests / "iRacingSim64DX11.exe", frames=90, shots="", **env):
+    """Startet die iRacing-Attrappe und liefert (Exitcode, Ausgabe, Bilder, Bilder mit Händen, Verstöße)."""
+    result = out / f"{name}.txt"
+    result.unlink(missing_ok=True)
+    code = run(exe, frames, win(result), MOCK_NAME=name, MOCK_SHOTS=shots, **env)
+    log = read(out / f"{name}_laufzeit.log")
+    end = re.search(r"ENDE: (\d+) Bilder, davon (\d+) mit Haenden, (\d+) Verstoesse", log)
+    for line in [*read(result).splitlines(), *log.splitlines()]:
+        if "FEHLER" in line or "ABBRUCH" in line or "VERSTOSS" in line:
+            print("          " + line)
+    return (code, read(result).strip(), *(map(int, end.groups()) if end else (0, 0, 999)))
+
+
+def red_share(path):
+    """Anteil der Pixel in der Farbe der Schaltfläche aus fake_ui.cpp (RGB 230, 60, 40)."""
+    pixels = path.read_bytes()[54:]
+    hits = sum(1 for b, g, r in zip(pixels[0::3], pixels[1::3], pixels[2::3])
+               if abs(r - 230) < 12 and abs(g - 60) < 12 and abs(b - 40) < 12)
+    return hits / (len(pixels) // 3)
+
+
+print("Vorbereitung")
+shutil.rmtree(app_data, ignore_errors=True)
+leap_dll.parent.mkdir(parents=True, exist_ok=True)
+shutil.copy(tests / "LeapC.dll", leap_dll)
+reg("add", OPENXR, "/v", "ActiveRuntime", "/t", "REG_SZ", "/d", win(tests / "mock_runtime.json"), "/f")
+
+print("Layer einrichten")
+check(run(build / "bin" / "VR-Assistent.exe", "--install-layer") == 0, "Einrichtung meldet Erfolg")
+check((installed / "VrAssistentLayer.dll").exists() and (installed / "VrAssistentLayer.json").exists(), "Dateien liegen im Programmordner")
+
+print("Rennen mit Händen")
+code, text, frames, hands, bad = simulate("rennen", shots="60")
+check(code == 0 and text.endswith("OK"), f"iRacing-Attrappe läuft fehlerfrei, Direct3D-Zustand unverändert ({text!r})")
+check(hands > 30, f"Hände in {hands} von {frames} Bildern")
+check(bad == 0, f"{bad} Regelverstöße gegen OpenXR")
+
+print("Laufzeit lehnt die Hand-Ebenen ab")
+code, text, frames, hands, bad = simulate("abgelehnt", MOCK_REJECT="1")
+check(code == 0 and frames >= 90 and bad == 0, "Spiel läuft ohne Hände normal weiter")
+
+print("Fremdes OpenXR-Programm")
+other = tests / "AnderesSpiel.exe"
+shutil.copy(tests / "iRacingSim64DX11.exe", other)
+code, text, frames, hands, bad = simulate("fremd", exe=other, frames=30)
+check(code == 0 and hands == 0 and bad == 0, "Layer bleibt dort untätig")
+
+print("Ohne Ultraleap-Software")
+leap_dll.unlink()
+code, text, frames, hands, bad = simulate("ohne_sensor", frames=30)
+check(code == 0 and hands == 0 and bad == 0, "Spiel läuft ohne Hände")
+shutil.copy(tests / "LeapC.dll", leap_dll)
+
+print("Menü in der Brille und Übergabe an das Rennen")
+app_log = app_data / "app.log"
+ui = start(tests / "iRacingUI.exe")
+app = start(build / "bin" / "VR-Assistent.exe", MOCK_NAME="menue", MOCK_SHOTS="90")
+check(wait_for(lambda: "Brille übernommen" in read(app_log), 30), "Menü erscheint automatisch, sobald iRacing offen ist")
+check(wait_for(lambda: (out / "menue_90.bmp").exists(), 30), "Bilder kommen in der Brille an")
+if not wine:  # Wine kann keine Fenster aufnehmen
+    share = red_share(out / "menue_90.bmp")
+    check(share > 0.003, f"iRacing-Fenster ist auf der Leinwand zu sehen (Anteil der roten Schaltfläche: {share:.2%})")
+begin = time.time()
+sim = start(tests / "iRacingSim64DX11.exe", 400, win(out / "uebergabe.txt"), MOCK_NAME="uebergabe")
+check(wait_for(lambda: "Brille freigegeben" in read(app_log), 10), "Brille wird beim Start der Simulation freigegeben")
+print(f"          nach {time.time() - begin:.1f} s")
+check(sim.wait(60) == 0, "Rennen läuft daneben fehlerfrei")
+check(wait_for(lambda: read(app_log).count("Brille übernommen") >= 2, 15), "Nach dem Rennen kommt das Menü zurück")
+check("VERSTOSS" not in read(out / "menue_laufzeit.log"), "keine Regelverstöße gegen OpenXR im Menü")
+print(*("          " + l for l in read(out / "menue_laufzeit.log").splitlines() if "VERSTOSS" in l), sep="\n")
+for process, exe in ((app, "VR-Assistent.exe"), (ui, "iRacingUI.exe")):
+    subprocess.run([*([wine] if wine else []), "taskkill", "/f", "/im", exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process.wait(15)
+
+print("Layer entfernen")
+check(run(build / "bin" / "VR-Assistent.exe", "--uninstall-layer") == 0, "Entfernen meldet Erfolg")
+check(not installed.exists(), "Programmordner ist aufgeräumt")
+code, text, frames, hands, bad = simulate("ohne_layer", frames=30)
+check(code == 0 and hands == 0, "Spiel läuft danach ohne Layer")
+
+leap_dll.unlink(missing_ok=True)
+reg("delete", OPENXR, "/v", "ActiveRuntime", "/f")
+for name in ("app.log", "layer.log"):
+    if (app_data / name).exists():
+        shutil.copy(app_data / name, out / name)
+print("\nALLES BESTANDEN" if not failures else f"\n{len(failures)} FEHLGESCHLAGEN")
+sys.exit(1 if failures else 0)
