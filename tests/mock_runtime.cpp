@@ -159,7 +159,8 @@ Image readImage(const XrSwapchainSubImage& sub) {
 }
 
 void writeBmp(const std::string& path, const std::vector<uint8_t>& bgr, int width, int height) {
-    FILE* f = std::fopen(path.c_str(), "wb");
+    const std::string partial = path + ".teil";
+    FILE* f = std::fopen(partial.c_str(), "wb");
     if (!f) return;
     BITMAPFILEHEADER file{0x4D42, static_cast<DWORD>(54 + bgr.size()), 0, 0, 54};
     BITMAPINFOHEADER head{40, width, -height, 1, 24, BI_RGB, 0, 0, 0, 0, 0};
@@ -167,6 +168,7 @@ void writeBmp(const std::string& path, const std::vector<uint8_t>& bgr, int widt
     std::fwrite(&head, 40, 1, f);
     std::fwrite(bgr.data(), 1, bgr.size(), f);
     std::fclose(f);
+    MoveFileExA(partial.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);  // erst vollständig sichtbar machen
 }
 
 void saveShot(const XrFrameEndInfo& info) {
@@ -258,7 +260,7 @@ XrResult XRAPI_CALL mockCreateInstance(const XrInstanceCreateInfo* info, XrInsta
     for (size_t p = 0; p < shots.size(); p = shots.find(',', p) == std::string::npos ? shots.size() : shots.find(',', p) + 1) {
         g_shots.insert(std::atoi(shots.c_str() + p));
     }
-    if (!g_out.empty() && !g_log) g_log = std::fopen((g_out + "\\" + g_name + "_laufzeit.log").c_str(), "w");
+    if (!g_out.empty() && !g_log) g_log = std::fopen((g_out + "\\" + g_name + "_laufzeit.log").c_str(), "a");  // je Sitzung wird die Laufzeit neu geladen
     print("Instanz fuer %s, %u Erweiterungen", info->applicationInfo.applicationName, info->enabledExtensionCount);
     *instance = reinterpret_cast<XrInstance>(1);
     return XR_SUCCESS;

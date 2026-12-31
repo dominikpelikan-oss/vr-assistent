@@ -91,6 +91,9 @@ def red_share(path):
 
 
 print("Vorbereitung")
+for pattern in ("*_laufzeit.log", "*_[0-9]*.bmp"):  # Ergebnisse früherer Läufe zählen nicht
+    for old in out.glob(pattern):
+        old.unlink()
 shutil.rmtree(app_data, ignore_errors=True)
 leap_dll.parent.mkdir(parents=True, exist_ok=True)
 shutil.copy(tests / "LeapC.dll", leap_dll)
@@ -137,8 +140,11 @@ check(wait_for(lambda: "Brille freigegeben" in read(app_log), 10), "Brille wird 
 print(f"          nach {time.time() - begin:.1f} s")
 check(sim.wait(60) == 0, "Rennen läuft daneben fehlerfrei")
 check(wait_for(lambda: read(app_log).count("Brille übernommen") >= 2, 15), "Nach dem Rennen kommt das Menü zurück")
-check("VERSTOSS" not in read(out / "menue_laufzeit.log"), "keine Regelverstöße gegen OpenXR im Menü")
-print(*("          " + l for l in read(out / "menue_laufzeit.log").splitlines() if "VERSTOSS" in l), sep="\n")
+log = read(out / "menue_laufzeit.log")
+sessions = [tuple(map(int, m)) for m in re.findall(r"ENDE: (\d+) Bilder, davon (\d+) mit Haenden, (\d+) Verstoesse", log)]
+check(len(sessions) >= 1 and sessions[0][0] >= 90 and "VERSTOSS" not in log and all(s[2] == 0 for s in sessions),
+      f"keine Regelverstöße gegen OpenXR im Menü (abgeschlossene Sitzungen: {sessions})")
+print(*("          " + l for l in log.splitlines() if "VERSTOSS" in l), sep="\n")
 for process, exe in ((app, "VR-Assistent.exe"), (ui, "iRacingUI.exe")):
     subprocess.run([*([wine] if wine else []), "taskkill", "/f", "/im", exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     process.wait(15)
