@@ -1,5 +1,23 @@
-// Attrappe des iRacing-Hauptmenüs (iRacingUI.exe): ein Fenster mit erkennbarem Inhalt.
+// Attrappe des iRacing-Hauptmenüs (iRacingUI.exe): ein Fenster mit erkennbarem Inhalt und
+// einem großen grünen Mauszeiger, damit der Gesamttest ihn in der Brille wiederfindet.
 #include <windows.h>
+
+#include <vector>
+
+constexpr int kCursorSize = 32;
+constexpr UINT_PTR kQuitTimer = 1, kMouseTimer = 2;
+
+static HCURSOR greenCursor() {
+    const std::vector<DWORD> pixels(kCursorSize * kCursorSize, 0xFF00FF00);
+    const std::vector<BYTE> mask(kCursorSize * kCursorSize / 8, 0);
+    ICONINFO info{FALSE, kCursorSize / 2, kCursorSize / 2};
+    info.hbmColor = CreateBitmap(kCursorSize, kCursorSize, 1, 32, pixels.data());
+    info.hbmMask = CreateBitmap(kCursorSize, kCursorSize, 1, 1, mask.data());
+    const HCURSOR cursor = CreateIconIndirect(&info);
+    DeleteObject(info.hbmColor);
+    DeleteObject(info.hbmMask);
+    return cursor;
+}
 
 static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == WM_PAINT) {
@@ -24,6 +42,13 @@ static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         EndPaint(window, &ps);
         return 0;
     }
+    if (message == WM_TIMER && wparam == kMouseTimer) {
+        static int step = 0;
+        POINT p{600 + step++ % 2, 340};
+        ClientToScreen(window, &p);
+        SetCursorPos(p.x, p.y);
+        return 0;
+    }
     if (message == WM_TIMER) DestroyWindow(window);
     if (message == WM_DESTROY) PostQuitMessage(0);
     return DefWindowProcW(window, message, wparam, lparam);
@@ -33,12 +58,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = proc;
     wc.hInstance = instance;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hCursor = greenCursor();
     wc.lpszClassName = L"FakeIRacingUI";
     RegisterClassW(&wc);
     const HWND window = CreateWindowW(wc.lpszClassName, L"iRacing", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 900, 560,
                                       nullptr, nullptr, instance, nullptr);
-    SetTimer(window, 1, 120'000, nullptr);  // beendet sich zur Sicherheit selbst
+    SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    SetTimer(window, kQuitTimer, 120'000, nullptr);  // beendet sich zur Sicherheit selbst
+    SetTimer(window, kMouseTimer, 200, nullptr);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);

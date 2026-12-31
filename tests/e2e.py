@@ -82,11 +82,11 @@ def simulate(name, exe=tests / "iRacingSim64DX11.exe", frames=90, shots="", **en
     return (code, read(result).strip(), *(map(int, end.groups()) if end else (0, 0, 999)))
 
 
-def red_share(path):
-    """Anteil der Pixel in der Farbe der Schaltfläche aus fake_ui.cpp (RGB 230, 60, 40)."""
+def color_share(path, red, green, blue):
+    """Anteil der Pixel in (ungefähr) dieser Farbe."""
     pixels = path.read_bytes()[54:]
     hits = sum(1 for b, g, r in zip(pixels[0::3], pixels[1::3], pixels[2::3])
-               if abs(r - 230) < 12 and abs(g - 60) < 12 and abs(b - 40) < 12)
+               if abs(r - red) < 12 and abs(g - green) < 12 and abs(b - blue) < 12)
     return hits / (len(pixels) // 3)
 
 
@@ -132,8 +132,11 @@ app = start(build / "bin" / "VR-Assistent.exe", MOCK_NAME="menue", MOCK_SHOTS="9
 check(wait_for(lambda: "Brille übernommen" in read(app_log), 30), "Menü erscheint automatisch, sobald iRacing offen ist")
 check(wait_for(lambda: (out / "menue_90.bmp").exists(), 30), "Bilder kommen in der Brille an")
 if not wine:  # Wine kann keine Fenster aufnehmen
-    share = red_share(out / "menue_90.bmp")
-    check(share > 0.003, f"iRacing-Fenster ist auf der Leinwand zu sehen (Anteil der roten Schaltfläche: {share:.2%})")
+    # Farben aus fake_ui.cpp
+    share = color_share(out / "menue_90.bmp", 230, 60, 40)
+    check(share > 0.003, f"iRacing-Fenster ist auf der Leinwand zu sehen (rote Schaltfläche: {share:.3%} des Bildes)")
+    share = color_share(out / "menue_90.bmp", 0, 255, 0)
+    check(share > 0.0001, f"Mauszeiger ist auf der Leinwand zu sehen (grüner Zeiger: {share:.3%} des Bildes)")
 begin = time.time()
 sim = start(tests / "iRacingSim64DX11.exe", 400, win(out / "uebergabe.txt"), MOCK_NAME="uebergabe")
 check(wait_for(lambda: "Brille freigegeben" in read(app_log), 10), "Brille wird beim Start der Simulation freigegeben")
