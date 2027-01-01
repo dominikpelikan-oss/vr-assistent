@@ -55,7 +55,6 @@ enum PadCommand : int {
     kPadFuel, kPadFuelMore, kPadFuelLess,                 // Tanken an/aus, 5 Liter mehr, weniger
     kPadTires, kPadTiresLeft, kPadTiresRight,             // Reifenwechsel an/aus
     kPadWindshield, kPadFastRepair, kPadClearPit,         // Scheibe, Schnellreparatur, alles abwählen
-    kPadTalk,                                             // solange gedrückt, hört das Programm zu
     kPadChat = 20,                                        // kPadChat + 1 bis 15: Chat-Makro
     kPadCommandMax = kPadChat + 15,
 };

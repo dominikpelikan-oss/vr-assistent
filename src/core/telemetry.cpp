@@ -29,7 +29,7 @@ constexpr const char* kFieldNames[] = {"SteeringWheelAngle", "IsOnTrack", "Gear"
                                        "VertAccel", "LatAccel", "LongAccel",
                                        "TireLF_RumblePitch", "TireLR_RumblePitch", "TireRF_RumblePitch", "TireRR_RumblePitch",
                                        "dcTractionControl", "dcTractionControl2", "dcABS", "dcBrakeBias", "dcFuelMixture",
-                                       "dcAntiRollFront", "dcAntiRollRear", "dcPitSpeedLimiterToggle", "EngineWarnings", "FuelLevel", "FuelLevelPct"};
+                                       "dcAntiRollFront", "dcAntiRollRear", "dcPitSpeedLimiterToggle", "EngineWarnings", "FuelLevel"};
 static_assert(std::size(kFieldNames) == static_cast<size_t>(Field::Count));
 
 // Der Speicher gehört dem Spiel: Jede Angabe darin wird vor Gebrauch gegen seine Größe geprüft.
@@ -213,7 +213,6 @@ DashState readDashState(std::span<const uint8_t> memory, const TelemetryLayout& 
     state.rollFront = value(Field::RollFront);
     state.rollRear = value(Field::RollRear);
     state.fuelLiters = value(Field::FuelLevel);
-    state.fuelShare = value(Field::FuelShare);
     state.limiter = value(Field::LimiterSwitch);
     constexpr int32_t kLimiterOn = 0x10;  // irsdk_pitSpeedLimiter
     double warnings = 0;

@@ -56,9 +56,6 @@ struct LayerDepth {
 // Ob das Spiel sein Tiefenbild abgibt, siehe GameDepth::State.
 enum class DepthState : int32_t { None, Unusable, Implausible, Ready };
 
-// Rückmeldung der Sprachsteuerung in der Brille.
-enum class VoiceNotice : int32_t { None, Listening, Done, Failed };
-
 struct LayerStatus {
     uint32_t version;  // kLayerStatusVersion
     uint32_t processId;
@@ -80,11 +77,7 @@ struct LayerStatus {
     volatile int32_t hintProgress; // Prozent
     volatile uint32_t hintTick;    // GetTickCount, damit die Anleitung verschwindet, falls das Programm endet
     volatile uint32_t depthTick;   // GetTickCount, solange Tiefenbilder gebraucht werden
-    volatile int32_t notice;       // VoiceNotice
-    volatile uint32_t noticeTick;  // GetTickCount
-    volatile uint32_t noticeCount; // ungerade, solange daran geschrieben wird
-    char noticeText[96];           // UTF-8
 };
-constexpr uint32_t kLayerStatusVersion = 7;
+constexpr uint32_t kLayerStatusVersion = 8;
 
 }  // namespace vra

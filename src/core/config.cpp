@@ -112,14 +112,6 @@ void visit(Config& c, Visitor&& v) {
         v((name + "_value").c_str(), c.pad.buttons[i].value, -1, kPadValues - 1);
     }
 
-    v("voice_enabled", c.voice.enabled);
-    v("voice_speak", c.voice.speak);
-    v("voice_volume", c.voice.volume, 0, 100);
-    v("voice_microphone", c.voice.microphone);
-    v("voice_device", c.voice.device);
-    v("voice_device_name", c.voice.deviceName);
-    v("voice_button", c.voice.button, 0, 127);
-
     v("menu_automatic", c.panel.automatic);
     choice("menu_source", c.panel.source);
     v("menu_distance_m", c.panel.distanceM, 0.5f, 5.f);
@@ -251,6 +243,8 @@ Config Config::parse(const std::string& text) {
     if (!knowsSuit) c.hands.suitColor = std::equal(std::begin(usual.color), std::end(usual.color), c.hands.color);
     if (!knowsAuto) c.hands.autoResolution = c.hands.resolution == usual.resolution;
     for (PadButton& b : c.pad.buttons) {
+        // Funktionen, die es nicht mehr gibt, machen ihren Platz frei.
+        if (b.command > kPadClearPit && b.command <= kPadChat) b = {};
         if (b.value < 0) b.value = padValueOf(b.label);
     }
     normalizePad(c.pad);

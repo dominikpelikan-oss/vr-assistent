@@ -1,6 +1,5 @@
 #include "app/pad_keys.h"
 
-#include "app/sim_commands.h"
 #include "win/pad_input.h"
 #include "win/telemetry_source.h"
 
@@ -9,11 +8,26 @@ namespace {
 
 PadKeys* g_padKeys = nullptr;
 constexpr UINT kKeyMessage = WM_APP + 1;      // wParam: Taste | gedrückt << 8, lParam: Signal | Befehl << 16
+constexpr ULONG_PTR kOwnMark = 0x56524131;    // kennzeichnet selbst erzeugte Tastendrücke
+
+void send(int signal, bool down) {
+    const UINT code = MapVirtualKeyW(static_cast<UINT>(signal), MAPVK_VK_TO_VSC_EX);
+    INPUT input{INPUT_KEYBOARD};
+    input.ki.wVk = static_cast<WORD>(signal);
+    input.ki.wScan = static_cast<WORD>(code & 0xFF);
+    input.ki.dwFlags = (down ? 0u : KEYEVENTF_KEYUP) |
+                       ((code >> 8) == 0xE0 || signal == VK_RETURN || signal == VK_DIVIDE ? KEYEVENTF_EXTENDEDKEY : 0u);
+    input.ki.dwExtraInfo = kOwnMark;
+    SendInput(1, &input, sizeof(input));
+}
 
 void sendCommand(int command) {
+    static const UINT message = RegisterWindowMessageW(L"IRSDK_BROADCASTMSG");
     TelemetrySource telemetry;
     telemetry.refresh();
-    sendSim(padMessages(command, telemetry.readPit()));
+    for (const SimMessage& m : padMessages(command, telemetry.readPit())) {
+        SendNotifyMessageW(HWND_BROADCAST, message, static_cast<WPARAM>(MAKELONG(m.type, m.mode)), m.value);
+    }
 }
 
 }  // namespace
@@ -68,7 +82,10 @@ void PadKeys::run(std::promise<DWORD> ready) {
     for (int i = 0; i < kPadKeys; ++i) {
         if (const Key& key = m_held[static_cast<size_t>(i)]; key.replace) act(key, i, false);
     }
-    m_layer.close();
+    if (m_status) UnmapViewOfFile(m_status);
+    if (m_mapping) CloseHandle(m_mapping);
+    m_status = nullptr;
+    m_mapping = nullptr;
     g_padKeys = nullptr;
 }
 
@@ -79,7 +96,7 @@ LRESULT CALLBACK PadKeys::hook(int code, WPARAM wparam, LPARAM lparam) {
 
 // Entscheidet nur, ob die Taste ersetzt wird. Gehandelt wird danach, damit Windows nicht warten muss.
 bool PadKeys::intercept(const KBDLLHOOKSTRUCT& event) {
-    if (event.dwExtraInfo == kOwnKeyMark) return false;
+    if (event.dwExtraInfo == kOwnMark) return false;
     const int index = padKeyOf(event.vkCode, event.scanCode, event.flags & LLKHF_EXTENDED);
     if (index < 0) return false;
     Key& held = m_held[static_cast<size_t>(index)];
@@ -117,21 +134,28 @@ bool PadKeys::intercept(const KBDLLHOOKSTRUCT& event) {
 
 void PadKeys::act(const Key& key, int index, bool down) {
     showPressed(index, down);
-    if (key.command == kPadTalk) {
-        if (m_talk) m_talk(down);
-    } else if (key.command) {
+    if (key.command) {
         if (down) sendCommand(key.command);
     } else if (key.signal) {
-        sendKey(key.signal, down);
+        send(key.signal, down);
     }
 }
 
 // Die Layer sieht ersetzte Tasten nicht, soll sie aber leuchten lassen.
 void PadKeys::showPressed(int index, bool down) {
-    LayerStatus* const layer = m_layer.get();
-    if (!layer) return;
+    if (!m_status) {
+        m_mapping = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, kLayerStatusMapping);
+        if (!m_mapping) return;
+        m_status = static_cast<LayerStatus*>(MapViewOfFile(m_mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(LayerStatus)));
+        if (!m_status) {
+            CloseHandle(m_mapping);
+            m_mapping = nullptr;
+            return;
+        }
+    }
+    if (m_status->version != kLayerStatusVersion) return;
     const uint32_t bit = 1u << index;
-    layer->padPressed = down ? layer->padPressed | bit : layer->padPressed & ~bit;
+    m_status->padPressed = down ? m_status->padPressed | bit : m_status->padPressed & ~bit;
 }
 
 }  // namespace vra

@@ -7,22 +7,19 @@
 #pragma once
 
 #include <array>
-#include <functional>
 #include <future>
 #include <mutex>
 #include <thread>
 
-#include "app/sim_commands.h"
 #include "core/pad.h"
 #include "win/common.h"
+#include "win/layer_info.h"
 
 namespace vra {
 
 class PadKeys {
 public:
     ~PadKeys() { stop(); }
-    // Wird beim Drücken und Loslassen der Sprechtaste gerufen, im eigenen Thread. Vor dem ersten update() setzen.
-    void onTalk(std::function<void(bool)> talk) { m_talk = std::move(talk); }
     // simulation: Prozess von iRacing oder 0, solange kein Rennen läuft.
     void update(const PadConfig& pad, DWORD simulation);
 
@@ -43,7 +40,6 @@ private:
     void act(const Key& key, int index, bool down);
     void showPressed(int index, bool down);
 
-    std::function<void(bool)> m_talk;
     std::thread m_thread;
     DWORD m_threadId = 0;
     std::mutex m_mutex;
@@ -52,7 +48,8 @@ private:
     // Nur im eigenen Thread:
     std::array<Key, kPadKeys> m_held;     // womit die gerade gedrückten Tasten ersetzt wurden
     std::array<bool, kPadKeys> m_passed{};  // unverändert durchgelassen, das Loslassen folgt ebenso
-    LayerLink m_layer;
+    HANDLE m_mapping = nullptr;
+    LayerStatus* m_status = nullptr;
 };
 
 }  // namespace vra

@@ -82,7 +82,6 @@ public:
         m_leap.stop();
         if (m_overlayReady) withOwnState([this] {
             m_hint.destroy();
-            m_notice.destroy();
             m_pad.destroy();
             m_overlay.destroy();
         });
@@ -242,14 +241,13 @@ private:
 
     void render(const XrFrameEndInfo& info) {
         std::shared_ptr<const Config> current;
-        std::shared_ptr<const PadImage> padImage, hintImage, noticeImage;
+        std::shared_ptr<const PadImage> padImage, hintImage;
         {
             const std::lock_guard lock(m_mutex);
             if (!m_mesh) return;
             current = m_config;
             padImage = m_padImage;
             hintImage = m_hintImage;
-            noticeImage = m_noticeImage;
         }
         const Config& config = *current;
         if (!m_overlayReady) {
@@ -310,10 +308,6 @@ private:
         if (hintImage) {
             m_hint.render(next(), m_session, m_device.Get(), m_context.Get(), m_overlay.space(), place * Pose{{}, {0, 0.06f, -0.95f}}, kHintWidth,
                           kHintHeight, hintImage, 0, m_quads);
-        } else if (noticeImage) {
-            // Oben in der Scheibe, wo er weder Strecke noch Anzeigen verdeckt
-            m_notice.render(next(), m_session, m_device.Get(), m_context.Get(), m_overlay.space(), place * Pose{axisAngle({1, 0, 0}, 0.2f), {0, 0.19f, -0.93f}},
-                            kNoticeWidth, kNoticeHeight, noticeImage, 0, m_quads);
         }
         reportSample(car);
         if (config.report) {
@@ -417,29 +411,6 @@ private:
         m_hintImage = image;
     }
 
-    // Was die Sprachsteuerung gerade meldet.
-    void updateNotice() {
-        auto kind = VoiceNotice::None;
-        char text[sizeof(LayerStatus::noticeText)] = {};
-        if (g_status) {
-            const uint32_t count = g_status->noticeCount;
-            if (count & 1) return;  // wird gerade geschrieben
-            MemoryBarrier();
-            kind = static_cast<VoiceNotice>(g_status->notice);
-            std::memcpy(text, g_status->noticeText, sizeof(text) - 1);
-            const DWORD age = GetTickCount() - g_status->noticeTick;
-            MemoryBarrier();
-            if (g_status->noticeCount != count) return;
-            if (kind < VoiceNotice::None || kind > VoiceNotice::Failed || age > (kind == VoiceNotice::Listening ? 1500u : 2600u)) kind = VoiceNotice::None;
-        }
-        if (kind == m_shownNotice && (kind == VoiceNotice::None || m_noticeText == text)) return;
-        m_shownNotice = kind;
-        m_noticeText = text;
-        const auto image = kind == VoiceNotice::None ? nullptr : std::make_shared<const PadImage>(drawNotice(kind, text));
-        const std::lock_guard lock(m_mutex);
-        m_noticeImage = image;
-    }
-
     void writeReport(bool wanted) {
         std::vector<std::string> notes;
         {
@@ -478,7 +449,7 @@ private:
         // Beim Ausrichten und Kalibrieren sollen Änderungen sofort zu sehen sein, Werte auf den Tasten fast so schnell.
         const auto interval = [this] {
             if (m_config->wheel.outline || m_config->pad.align || m_shownHint != Hint::None) return 50;
-            return (m_config->pad.enabled && m_config->pad.values) || m_config->voice.enabled ? 100 : 500;
+            return m_config->pad.enabled && m_config->pad.values ? 100 : 500;
         };
         for (int pause = interval(); !m_wake.wait_for(lock, std::chrono::milliseconds(pause), [this] { return m_stop; }); pause = interval()) {
             const std::shared_ptr<const Config> old = m_config;
@@ -489,7 +460,6 @@ private:
                 guarded("Protokoll", [&] { writeReport(old->report); });
             }
             updateHint();
-            updateNotice();
             const uint64_t current = configTimestamp();
             std::shared_ptr<const Config> config = old;
             if (current != stamp) {
@@ -527,7 +497,7 @@ private:
     HandOverlay m_overlay;
     RoadShake m_shake;
     KeyReach m_reach;
-    PadOverlay m_pad, m_hint, m_notice;
+    PadOverlay m_pad, m_hint;
     SunLight m_sun;
     GameDepth m_depth;
     double m_steeringTime = 0, m_lastCapture = 0;
@@ -540,12 +510,12 @@ private:
     std::vector<const XrCompositionLayerBaseHeader*> m_layers;
 
     std::thread m_worker;
-    std::mutex m_mutex;  // schützt m_stop, m_config, m_mesh, m_padImage, m_hintImage, m_noticeImage, m_notes, m_gameImages
+    std::mutex m_mutex;  // schützt m_stop, m_config, m_mesh, m_padImage, m_hintImage, m_notes, m_gameImages
     std::condition_variable m_wake;
     bool m_stop = false;
     std::shared_ptr<const Config> m_config;
     std::unique_ptr<HandMesh> m_mesh;
-    std::shared_ptr<const PadImage> m_padImage, m_hintImage, m_noticeImage;
+    std::shared_ptr<const PadImage> m_padImage, m_hintImage;
     std::vector<std::string> m_notes;
     std::unordered_map<XrSwapchain, XrSwapchainCreateInfo> m_gameImages;
 
@@ -558,8 +528,6 @@ private:
     bool m_telemetryNoted = false;
     int m_drivenTicks = 0;
     Hint m_shownHint = Hint::None;
-    VoiceNotice m_shownNotice = VoiceNotice::None;
-    std::string m_noticeText;
     int m_shownProgress = 0;
 };
 
@@ -628,8 +596,6 @@ void openStatus() {
     g_status->sampleCount = 0;
     g_status->padPressed = 0;
     g_status->hint = 0;
-    g_status->notice = 0;
-    g_status->noticeCount = 0;
     publish(LayerState::Loaded);
     const HANDLE depth = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LayerDepth), kLayerDepthMapping);
     if (depth) g_depth = static_cast<LayerDepth*>(MapViewOfFile(depth, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(LayerDepth)));
