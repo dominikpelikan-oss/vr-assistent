@@ -60,12 +60,42 @@ void visit(Config& c, Visitor&& v) {
         v(wheelKeys[i][5], w.sizePercent, 70.f, 130.f);
     }
 
+    v("pad_enabled", c.pad.enabled);
+    v("pad_align", c.pad.align);
+    v("pad_x_mm", c.pad.place.xMm, -1200.f, 1200.f);
+    v("pad_y_mm", c.pad.place.yMm, -1200.f, 600.f);
+    v("pad_z_mm", c.pad.place.zMm, -1200.f, 600.f);
+    v("pad_tilt_deg", c.pad.place.tiltDeg, -180.f, 180.f);
+    v("pad_lean_deg", c.pad.place.leanDeg, -90.f, 90.f);
+    v("pad_turn_deg", c.pad.place.turnDeg, -180.f, 180.f);
+    v("pad_size_percent", c.pad.place.sizePercent, 70.f, 200.f);
+    v("pad_brightness", c.pad.brightness, 0.1f, 1.5f);
+    const char* const padNames[kPadKeys] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "comma", "enter",
+                                            "plus", "minus", "times", "divide", "numlock"};
+    for (int i = 0; i < kPadKeys; ++i) {
+        const std::string name = std::string("pad_") + padNames[i];
+        v((name + "_label").c_str(), c.pad.buttons[i].label);
+        v((name + "_color").c_str(), c.pad.buttons[i].color, 0, kPadColors - 1);
+    }
+
     v("menu_automatic", c.panel.automatic);
     choice("menu_source", c.panel.source);
     v("menu_distance_m", c.panel.distanceM, 0.5f, 5.f);
     v("menu_width_m", c.panel.widthM, 0.4f, 6.f);
     v("menu_height_m", c.panel.heightM, -1.5f, 1.5f);
     v("menu_keep_mouse_inside", c.panel.keepMouseInside);
+}
+
+// Macht aus beliebigem Text eine Beschriftung: eine Zeile, begrenzte Länge, keine halben Zeichen.
+std::string cleanLabel(const std::string& text) {
+    std::string out;
+    for (const char c : text) out += static_cast<unsigned char>(c) < 32 ? ' ' : c;
+    if (out.size() > kPadLabelBytes) {
+        size_t end = kPadLabelBytes;
+        while (end > 0 && (static_cast<unsigned char>(out[end]) & 0xC0) == 0x80) --end;
+        out.resize(end);
+    }
+    return trim(out);
 }
 
 struct Reader {
@@ -86,6 +116,9 @@ struct Reader {
         if (value == "1") field = true;
         if (value == "0") field = false;
     }
+    void operator()(const char* name, std::string& field) const {
+        if (key == name) field = cleanLabel(value);
+    }
 };
 
 struct Writer {
@@ -99,6 +132,9 @@ struct Writer {
     }
     void operator()(const char* name, bool& field) const {
         out += std::string(name) + " = " + (field ? "1" : "0") + "\n";
+    }
+    void operator()(const char* name, std::string& field) const {
+        out += std::string(name) + " = " + cleanLabel(field) + "\n";
     }
 };
 

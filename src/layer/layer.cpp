@@ -1,4 +1,5 @@
-// OpenXR-API-Layer: zeichnet im Rennen die Hände über das Bild von iRacing.
+// OpenXR-API-Layer: zeichnet im Rennen die Hände und auf Wunsch das Nummernpad als Buttonbox über
+// das Bild von iRacing.
 //
 // Die Layer benutzt ausschließlich den offiziellen OpenXR-Mechanismus. Sie hängt in xrEndFrame
 // zusätzliche Bildebenen an und verändert keinerlei Daten des Spiels. Auto und Lenkwinkel liest
@@ -17,6 +18,7 @@
 
 #include "win/hand_overlay.h"
 #include "win/layer_info.h"
+#include "win/pad_overlay.h"
 #include "win/telemetry_source.h"
 
 namespace vra {
@@ -56,8 +58,8 @@ public:
         m_device = device;
         device->GetImmediateContext(&m_context);
         createContextState();
-        m_config = loadConfig();
-        m_leap.setMountType(m_config.mount.type);
+        m_config = std::make_shared<Config>(loadConfig());
+        m_leap.setMountType(m_config->mount.type);
         m_leap.start();
         // Handmodell berechnen und Einstellungen beobachten: beides abseits des Spieltakts.
         m_worker = std::thread([this] { work(); });
@@ -71,7 +73,10 @@ public:
         m_wake.notify_all();
         m_worker.join();
         m_leap.stop();
-        if (m_overlayReady) withOwnState([this] { m_overlay.destroy(); });
+        if (m_overlayReady) withOwnState([this] {
+            m_pad.destroy();
+            m_overlay.destroy();
+        });
     }
 
     void setViewType(XrViewConfigurationType type) { m_viewType = type; }
@@ -131,12 +136,15 @@ private:
     }
 
     void render(const XrFrameEndInfo& info) {
-        Config config;
+        std::shared_ptr<const Config> current;
+        std::shared_ptr<const PadImage> padImage;
         {
             const std::lock_guard lock(m_mutex);
             if (!m_mesh) return;
-            config = m_config;
+            current = m_config;
+            padImage = m_padImage;
         }
+        const Config& config = *current;
         if (!m_overlayReady) {
             if (!m_overlay.init(next(), m_instance->handle, m_session, m_viewType, m_device.Get(), *m_mesh)) {
                 m_disabled = true;
@@ -152,7 +160,16 @@ private:
         for (uint32_t i = 0; i < info.layerCount && wheel.space == XR_NULL_HANDLE; ++i) {
             if (info.layers[i] && info.layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) wheel.space = info.layers[i]->space;
         }
+        // Das Pad kommt zuerst, damit die Hände davor zu sehen sind.
+        const Pose game = config.pad.enabled ? m_overlay.gamePose(info.displayTime, wheel.space) : Pose{};
+        const uint32_t keys = config.pad.enabled ? pressedPadKeys() : 0;
+        if (config.pad.enabled) {
+            m_pad.render(next(), m_session, m_device.Get(), m_context.Get(), m_overlay.space(), game * padPose(config.pad.place),
+                         config.pad.place.sizePercent * 0.01f, padImage, keys, m_quads);
+        }
         m_overlay.render(m_context.Get(), info.displayTime, m_leap, config, m_quads, wheel);
+        if (config.pad.align) reportTaps(config.pad.place, game, keys & ~m_padKeys);
+        m_padKeys = keys;
         if (m_overlay.failed()) {
             m_disabled = true;
             publish(LayerState::Failed);
@@ -164,30 +181,49 @@ private:
         }
     }
 
+    // Beim Ausrichten erfährt das Programm, wo der Finger war, als eine Zifferntaste gedrückt wurde.
+    void reportTaps(const PadPlacement& place, const Pose& game, uint32_t pressed) {
+        if (!g_status || !pressed || (GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) return;
+        for (int key = 0; key < kPadEnter; ++key) {
+            if (!(pressed >> key & 1)) continue;
+            const auto tip = m_overlay.pointingFinger(transform(game, padKeyPoint(place, key)));
+            if (!tip) continue;
+            const Vec3 p = transform(inverse(game), *tip);
+            g_status->taps[g_status->tapCount % kLayerTaps] = {key, p.x, p.y, p.z};
+            MemoryBarrier();
+            g_status->tapCount = g_status->tapCount + 1;
+        }
+    }
+
     void work() {
         auto shaders = std::async(std::launch::async, HandRenderer::prepare);
         auto mesh = std::make_unique<HandMesh>(buildHandMesh());
         shaders.get();  // erst danach gilt das Modell als fertig, siehe render()
         m_telemetry.refresh();
         uint64_t stamp = configTimestamp();
+        auto padImage = std::make_shared<const PadImage>(drawPad(m_config->pad));
         std::unique_lock lock(m_mutex);
         m_mesh = std::move(mesh);
+        m_padImage = padImage;
         int ticks = 0;
-        // Beim Ausrichten des Lenkrads sollen Änderungen sofort zu sehen sein.
-        while (!m_wake.wait_for(lock, std::chrono::milliseconds(m_config.wheel.outline ? 50 : 500), [this] { return m_stop; })) {
-            const int wait = m_config.wheel.outline ? 10 : 1;
+        // Beim Ausrichten sollen Änderungen sofort zu sehen sein.
+        const auto aligning = [this] { return m_config->wheel.outline || m_config->pad.align; };
+        while (!m_wake.wait_for(lock, std::chrono::milliseconds(aligning() ? 50 : 500), [this] { return m_stop; })) {
+            const int wait = aligning() ? 10 : 1;
+            const std::shared_ptr<const Config> old = m_config;
             lock.unlock();
             if (++ticks % wait == 0) m_telemetry.refresh();
             const uint64_t current = configTimestamp();
-            Config config;
-            const bool changed = current != stamp;
-            if (changed) {
-                config = loadConfig();
+            std::shared_ptr<const Config> config = old;
+            if (current != stamp) {
+                config = std::make_shared<const Config>(loadConfig());
                 stamp = current;
-                m_leap.setMountType(config.mount.type);
+                m_leap.setMountType(config->mount.type);
+                if (!samePadImage(config->pad, old->pad)) padImage = std::make_shared<const PadImage>(drawPad(config->pad));
             }
             lock.lock();
-            if (changed) m_config = config;
+            m_config = config;
+            m_padImage = padImage;
         }
     }
 
@@ -204,17 +240,20 @@ private:
     LeapSource m_leap;
     TelemetrySource m_telemetry;
     HandOverlay m_overlay;
+    PadOverlay m_pad;
+    uint32_t m_padKeys = 0;
     bool m_overlayReady = false;
     bool m_disabled = false;
     std::vector<XrCompositionLayerQuad> m_quads;
     std::vector<const XrCompositionLayerBaseHeader*> m_layers;
 
     std::thread m_worker;
-    std::mutex m_mutex;  // schützt m_stop, m_config, m_mesh
+    std::mutex m_mutex;  // schützt m_stop, m_config, m_mesh, m_padImage
     std::condition_variable m_wake;
     bool m_stop = false;
-    Config m_config;
+    std::shared_ptr<const Config> m_config;
     std::unique_ptr<HandMesh> m_mesh;
+    std::shared_ptr<const PadImage> m_padImage;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -261,6 +300,7 @@ void openStatus() {
     g_status->leapState = 0;
     g_status->visibleHands = 0;
     g_status->car = -1;
+    g_status->tapCount = 0;
     publish(LayerState::Loaded);
 }
 

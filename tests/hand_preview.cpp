@@ -8,6 +8,7 @@
 #include "core/grip.h"
 #include "test_hands.h"
 #include "win/hand_renderer.h"
+#include "win/pad_image.h"
 
 using namespace vra;
 using namespace vra::test;
@@ -165,6 +166,35 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // Nummernpad als Buttonbox: unbeschriftet und beschriftet mit drei gedrückten Tasten.
+    const auto savePad = [&](const PadConfig& config, uint32_t pressed, const char* name) {
+        const PadImage image = drawPad(config);
+        std::vector<uint32_t> pixels = image.normal;
+        for (int key = 0; key < kPadKeys; ++key) {
+            const RECT r = padKeyRect(key);
+            for (LONG y = r.top; (pressed >> key & 1) && y < r.bottom; ++y)
+                std::copy_n(image.pressed.begin() + y * image.width + r.left, r.right - r.left, pixels.begin() + y * image.width + r.left);
+        }
+        BITMAPINFOHEADER info{sizeof(BITMAPINFOHEADER), static_cast<LONG>(image.width), -static_cast<LONG>(image.height), 1, 32, BI_RGB};
+        BITMAPFILEHEADER file{0x4D42, static_cast<DWORD>(sizeof(file) + sizeof(info) + pixels.size() * 4), 0, 0, sizeof(file) + sizeof(info)};
+        for (uint32_t& p : pixels) p = (p & 0xFF00FF00u) | (p & 0xFF) << 16 | (p >> 16 & 0xFF);
+        FILE* f = std::fopen((folder + "/" + name + ".bmp").c_str(), "wb");
+        if (!f) return;
+        std::fwrite(&file, sizeof(file), 1, f);
+        std::fwrite(&info, sizeof(info), 1, f);
+        std::fwrite(pixels.data(), 4, pixels.size(), f);
+        std::fclose(f);
+    };
+    PadConfig pad;
+    savePad(pad, 1u << 5, "buttonbox_leer");
+    const std::pair<const char*, int> labels[kPadKeys] = {
+        {"Boxenfunk", 0}, {"TC −", 3}, {"ABS −", 4}, {"Bremse hinten", 1}, {"TC +", 3}, {"ABS +", 4}, {"Bremse vorne", 1},
+        {"Licht", 0}, {"Licht-hupe", 0}, {"Wischer", 0}, {"Box-stopp", 6}, {"Starter", 2}, {"Pit Limiter", 5}, {"Blick zurück", 0},
+        {"Black Box", 0}, {"Zündung", 1}, {"", 0}};
+    for (int i = 0; i < kPadKeys; ++i) pad.buttons[i] = {labels[i].first, labels[i].second};
+    savePad(pad, 1u << kPadPlus | 1u << 4 | 1u << 9, "buttonbox");
+    pad.align = true;
+    savePad(pad, 0, "buttonbox_ausrichten");
     std::printf("Bilder geschrieben\n");
     return 0;
 }

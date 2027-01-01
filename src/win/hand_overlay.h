@@ -35,12 +35,20 @@ public:
     void render(ID3D11DeviceContext* context, XrTime displayTime, LeapSource& leap, const Config& config,
                 std::vector<XrCompositionLayerQuad>& layers, const WheelInput& input = {});
 
+    // Lage des Spiel-Bezugsraums in space(). Zentriert das Spiel die Sicht neu, verschiebt es ihn,
+    // und das Cockpit wandert mit. Liegt er dagegen weit weg (Ursprung am Boden), zählt die Sitzposition.
+    Pose gamePose(XrTime displayTime, XrSpace gameSpace);
+    XrSpace space() const { return m_local; }
+    // Spitze des Zeigefingers, der am ehesten gerade nahe expected etwas drückt.
+    std::optional<Vec3> pointingFinger(Vec3 expected) const;
+
     bool failed() const { return m_failed; }
     int visibleHands() const { return m_visibleHands; }
 
 private:
     struct Slot {
         Hand hand;             // zuletzt gesehene Hand im Raum
+        bool seen = false;     // im letzten Bild gemessen
         float alpha = 0;       // weiches Ein- und Ausblenden
         WheelGrip grip;
         HoloWindow window;
@@ -63,6 +71,7 @@ private:
     Slot m_slots[2];  // links, rechts
     Swapchain m_outline[2];  // Umriss des Lenkrads beim Ausrichten
     int m_loggedCar = -1;
+    bool m_loggedSpace = false;
     XrTime m_lastTime = 0;
     bool m_failed = false;
     int m_visibleHands = 0;

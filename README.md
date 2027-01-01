@@ -4,6 +4,7 @@ Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine H�
 
 - **Hauptmenü:** Sobald iRacing offen ist, erscheint sein Fenster als Leinwand in der Brille. Bedient wird es mit der normalen Maus, der Mauszeiger ist im Bild zu sehen.
 - **Rennen:** Startet die Simulation, gibt das Programm die Brille frei. iRacing lädt dann eine kleine OpenXR-Layer, die den Sensor selbst ausliest und die Hände zeichnet. Garage, Optionen und Replay zeigt iRacing ohnehin selbst in der Brille.
+- **Buttonbox:** Auf Wunsch erscheint dein externes Nummernpad im Cockpit, mit eigener Beschriftung und Farbe je Taste.
 - **Danach:** Nach dem Rennen kommt das Hauptmenü von allein zurück in die Brille. Dafür bleibt das Programm im Infobereich, greift im Rennen aber weder auf Brille noch Sensor zu.
 
 ## Stand der Erprobung
@@ -56,6 +57,24 @@ Alle Werte stehen auch im Reiter **Lenkrad**, samt Vorschau. Gut zu wissen:
 - Das BMW-Lenkrad ist nach einem Foto vermessen, das des P217 nach Bildern aus dem iRacing-Handbuch geschätzt. Kleine Abweichungen gleicht „Größe“ aus.
 - In allen anderen Autos erscheinen die Hände wie gemessen und liegen vor dem Lenkrad.
 
+## Nummernpad als Buttonbox
+
+Das Bild des Nummernpads steht im Cockpit genau dort, wo das echte Pad liegt. Gedrückte Tasten leuchten auf, und deine Hände sind davor zu sehen.
+
+**Beschriften:** Im Reiter **Buttonbox** eine Taste anklicken oder auf dem Pad drücken, dann Text und Farbe wählen. Was die Taste auslöst, legst du wie bei jeder Tastatur in iRacing unter **Options → Controls** fest.
+
+**Ausrichten:** am besten im stehenden Auto in der Box, denn die Tasten wirken dabei auch in iRacing.
+
+1. **Strg+Alt+B** drücken. Die Buttonbox bekommt einen grünen Rand.
+2. Auf dem echten Pad mit dem Zeigefinger **7, 9, 3, 1 und 5** drücken und dabei hinsehen, damit der Sensor die Hand sieht. Der erste Druck holt das Bild unter den Finger, jeder weitere richtet es genauer aus. Liegt eine Taste daneben, einfach noch einmal drücken.
+3. **Strg+Alt+B** drücken, fertig.
+
+Ohne Sensor geht es mit denselben Tasten wie beim Lenkrad oder mit den Reglern im Reiter. Gut zu wissen:
+
+- Unterstützt wird das übliche Nummernpad mit 17 Tasten. Weicht der Tastenabstand ab, hilft „Größe“.
+- Die Num-Lampe sollte an sein. Ist sie aus, hält Windows die Ziffern für Pfeiltasten.
+- Hat deine Tastatur selbst einen Nummernblock, leuchten die Tasten auch bei ihm auf. Ebenso meldet sich Enter bei beiden Enter-Tasten.
+
 ## Tasten
 
 | Taste | Wirkung |
@@ -64,6 +83,8 @@ Alle Werte stehen auch im Reiter **Lenkrad**, samt Vorschau. Gut zu wissen:
 | Strg+Alt+D | zwischen iRacing-Fenster und ganzem Bildschirm wechseln |
 | Strg+Alt+H | Hände ein- und ausblenden, auch im Rennen |
 | Strg+Alt+L | im Auto: Umriss zum Ausrichten des Lenkrads ein- und ausblenden |
+| Strg+Alt+N | Buttonbox ein- und ausblenden |
+| Strg+Alt+B | im Rennen: Buttonbox ausrichten |
 | Strg+Alt+V | Bild in der Brille zeigen oder Brille für andere Programme freigeben |
 
 ## Wenn etwas nicht klappt
@@ -78,6 +99,7 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 | Hände sind seitenverkehrt oder stehen auf dem Kopf | unter „Sensor“ „um 180° gedreht montiert“ umschalten |
 | Hände liegen immer vor dem Lenkrad | Lenkrad ausrichten (siehe oben); in anderen Autos normal, „Deckkraft“ senken hilft |
 | Hand greift neben das Lenkrad oder Teile der Hand fehlen | Lenkrad neu ausrichten, danach die Sicht immer gleich zentrieren |
+| Buttonbox ist nicht zu sehen | im Reiter „Buttonbox“ einschalten, dann rechts unten neben dem Lenkrad suchen oder neu ausrichten |
 | Zwei Paar Hände am Lenkrad | in iRacing unter Options → Graphics die Arme des Fahrers abschalten |
 | Hände flackern oder verschwinden im Rennen, obwohl der Status „aktiv“ meldet | in `Dokumente\iRacing\rendererDX11OpenXR.ini` den Wert `DepthLayerExtensionEnabled=0` setzen (Empfehlung von OpenKneeboard für Zusatzbilder) |
 | Keine Hände im Rennen | Status „Hände in iRacing“ lesen, Einzelheiten in `layer.log` (Reiter „Tasten und Hilfe“) |
@@ -100,13 +122,13 @@ ctest --test-dir build -C Release
 
 | Ordner | Inhalt |
 |---|---|
-| `src/core` | Mathematik, Handmodell, Lenkräder und Greifen, Telemetrie, Sensorlage, Einstellungen (plattformunabhängig, unter Linux testbar) |
+| `src/core` | Mathematik, Handmodell, Lenkräder und Greifen, Nummernpad, Telemetrie, Sensorlage, Einstellungen (plattformunabhängig, unter Linux testbar) |
 | `src/win` | Ultraleap-Anbindung, Direct3D-Renderer, OpenXR-Bausteine, genutzt von Programm und Layer |
 | `src/layer` | OpenXR-Layer für iRacing |
 | `src/app` | Programm: Menü-Sitzung, Fensteraufnahme, Oberfläche |
 | `tools` | erzeugt die Handschuh-Texturen (`res/glove_textures.bin`) aus den Materialscans |
 | `tests` | Kern-Tests sowie nachgebaute Laufzeit, Sensor und iRacing-Attrappe |
 
-`hand_preview <Ordner>` zeichnet die Handschuhe aus mehreren Blickwinkeln und an beiden Lenkrädern, ganz ohne Brille und Sensor.
+`hand_preview <Ordner>` zeichnet die Handschuhe aus mehreren Blickwinkeln und an beiden Lenkrädern sowie die Buttonbox, ganz ohne Brille und Sensor.
 
 `tests/e2e.py` spielt den ganzen Ablauf durch. Das Skript verändert Registry und Programmordner und gehört deshalb nur auf Wegwerf-Systeme. GitHub Actions führt es bei jedem Push aus und legt das fertige Programm als Artefakt `VR-Assistent` ab.

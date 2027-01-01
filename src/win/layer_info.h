@@ -20,6 +20,13 @@ enum class LayerState : int32_t {
     Failed,              // Fehler, siehe layer.log
 };
 
+// Beim Ausrichten der Buttonbox: Taste und Fingerspitze im Moment des Drucks.
+struct LayerTap {
+    int32_t key;
+    float x, y, z;  // Meter, im selben Bezugssystem wie die Lage des Pads
+};
+constexpr uint32_t kLayerTaps = 8;
+
 struct LayerStatus {
     uint32_t version;  // kLayerStatusVersion
     uint32_t processId;
@@ -27,7 +34,9 @@ struct LayerStatus {
     volatile int32_t leapState;  // LeapState
     volatile int32_t visibleHands;
     volatile int32_t car;        // siehe wheel.h, -1: Lenkrad unbekannt oder nicht im Auto
+    volatile uint32_t tapCount;  // bisherige Drücke; Nummer n steht in taps[n % kLayerTaps]
+    LayerTap taps[kLayerTaps];
 };
-constexpr uint32_t kLayerStatusVersion = 2;
+constexpr uint32_t kLayerStatusVersion = 3;
 
 }  // namespace vra

@@ -157,7 +157,15 @@ std::optional<LayerStatus> readLayerStatus(DWORD processId) {
     if (const void* view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(LayerStatus))) {
         const auto& status = *static_cast<const LayerStatus*>(view);
         if (status.version == kLayerStatusVersion && status.processId == processId) {
-            result = LayerStatus{status.version, status.processId, status.state, status.leapState, status.visibleHands, status.car};
+            result.emplace();
+            result->version = status.version;
+            result->processId = status.processId;
+            result->state = status.state;
+            result->leapState = status.leapState;
+            result->visibleHands = status.visibleHands;
+            result->car = status.car;
+            result->tapCount = status.tapCount;
+            std::memcpy(result->taps, status.taps, sizeof(status.taps));
         }
         UnmapViewOfFile(view);
     }

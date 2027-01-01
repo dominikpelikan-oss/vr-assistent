@@ -15,6 +15,7 @@
 #include "app/system.h"
 #include "core/grip.h"
 #include "win/hand_renderer.h"
+#include "win/pad_image.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -25,21 +26,21 @@ using Clock = std::chrono::steady_clock;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kPreviewSize = 560;
-enum Hotkey { kHotkeyCenter = 1, kHotkeySource, kHotkeyHands, kHotkeyHeadset, kHotkeyWheel, kHotkeyNudge = 100 };
+enum Hotkey { kHotkeyCenter = 1, kHotkeySource, kHotkeyHands, kHotkeyHeadset, kHotkeyWheel, kHotkeyPad, kHotkeyPadAlign, kHotkeyNudge = 100 };
 
-// Tasten zum Ausrichten des Lenkrads (mit Strg+Alt), nur belegt, solange der Umriss zu sehen ist.
+// Tasten zum Ausrichten von Lenkrad oder Buttonbox (mit Strg+Alt), nur solange ausgerichtet wird.
 struct Nudge {
     UINT key;
-    float WheelPlacement::*value;
+    float Placement::*value;
     float step;
 };
 constexpr Nudge kNudges[] = {
-    {VK_LEFT, &WheelPlacement::xMm, -5},        {VK_RIGHT, &WheelPlacement::xMm, 5},
-    {VK_DOWN, &WheelPlacement::yMm, -5},        {VK_UP, &WheelPlacement::yMm, 5},
-    {VK_NEXT, &WheelPlacement::zMm, 5},         {VK_PRIOR, &WheelPlacement::zMm, -5},
-    {VK_END, &WheelPlacement::tiltDeg, -1},     {VK_HOME, &WheelPlacement::tiltDeg, 1},
-    {VK_OEM_MINUS, &WheelPlacement::sizePercent, -1}, {VK_OEM_PLUS, &WheelPlacement::sizePercent, 1},
-    {VK_SUBTRACT, &WheelPlacement::sizePercent, -1}, {VK_ADD, &WheelPlacement::sizePercent, 1},
+    {VK_LEFT, &Placement::xMm, -5},        {VK_RIGHT, &Placement::xMm, 5},
+    {VK_DOWN, &Placement::yMm, -5},        {VK_UP, &Placement::yMm, 5},
+    {VK_NEXT, &Placement::zMm, 5},         {VK_PRIOR, &Placement::zMm, -5},
+    {VK_END, &Placement::tiltDeg, -1},     {VK_HOME, &Placement::tiltDeg, 1},
+    {VK_OEM_MINUS, &Placement::sizePercent, -1}, {VK_OEM_PLUS, &Placement::sizePercent, 1},
+    {VK_SUBTRACT, &Placement::sizePercent, -1}, {VK_ADD, &Placement::sizePercent, 1},
 };
 
 constexpr ImVec4 kGood{0.35f, 0.85f, 0.45f, 1}, kWarn{0.98f, 0.75f, 0.25f, 1}, kBad{0.95f, 0.40f, 0.35f, 1},
@@ -71,10 +72,18 @@ private:
     void drawHandsTab();
     void drawSensorTab();
     void drawWheelTab();
+    void drawPadTab();
+    bool updatePadImage();
     void drawHelpTab();
     void drawPreview(bool withWheel = false);
     void renderPreview(bool withWheel);
     void setOutline(bool on);
+    void setPadAlign(bool on);
+    void updateNudgeKeys();
+    void collectTaps();
+    Placement& alignedPlacement() {
+        return m_config.pad.align ? static_cast<Placement&>(m_config.pad.place) : m_config.wheel.cars[m_wheelCar];
+    }
     int drivenCar() const { return m_iracing.simulation && m_layerStatus ? m_layerStatus->car : -1; }
     void statusLine(const char* label, const ImVec4& color, const std::string& text);
     void changeLayer(const wchar_t* argument);
@@ -118,6 +127,13 @@ private:
     WheelGrip m_previewGrip[2];
     int m_wheelCar = 0;        // im Reiter "Lenkrad" gewähltes Auto
     bool m_nudgeKeys = false;  // Tasten zum Ausrichten sind belegt
+
+    ComPtr<ID3D11ShaderResourceView> m_padViews[2];  // Bild der Buttonbox: normal, alle Tasten gedrückt
+    std::optional<PadConfig> m_padDrawn;
+    int m_padKey = 7;  // im Reiter "Buttonbox" gewählte Taste
+    uint32_t m_padPressed = 0;
+    std::vector<PadTap> m_taps;  // seit Beginn des Ausrichtens, je Taste der letzte Druck
+    uint32_t m_tapsSeen = 0;
 };
 
 App* g_app = nullptr;
@@ -160,6 +176,8 @@ void App::watch() {
 
     if (drivenCar() >= 0) m_wheelCar = drivenCar();
     if (before && !m_iracing.simulation && m_config.wheel.outline) setOutline(false);
+    if (before && !m_iracing.simulation && m_config.pad.align) setPadAlign(false);
+    collectTaps();
 
     CaptureTarget target;
     if (m_config.panel.source == PanelSource::IRacing && m_iracing.uiWindow && !IsIconic(m_iracing.uiWindow)) {
@@ -180,15 +198,53 @@ void App::watch() {
 
 void App::setOutline(bool on) {
     m_config.wheel.outline = on;
-    if (on) m_config.wheel.cars[m_wheelCar].enabled = true;
+    if (on) {
+        m_config.wheel.cars[m_wheelCar].enabled = true;
+        m_config.pad.align = false;
+    }
     changed();
+    updateNudgeKeys();
+}
+
+void App::setPadAlign(bool on) {
+    m_config.pad.align = on;
+    if (on) {
+        m_config.pad.enabled = true;
+        m_config.wheel.outline = false;
+        m_taps.clear();
+        m_tapsSeen = m_layerStatus ? m_layerStatus->tapCount : 0;
+    }
+    changed();
+    updateNudgeKeys();
+}
+
+// Wertet die Tastendrücke aus, die die Layer beim Ausrichten meldet.
+void App::collectTaps() {
+    if (!m_config.pad.align || !m_layerStatus) return;
+    const uint32_t count = m_layerStatus->tapCount;
+    if (count == m_tapsSeen) return;
+    if (count < m_tapsSeen) m_tapsSeen = 0;  // iRacing wurde neu gestartet
+    for (uint32_t n = std::max(m_tapsSeen, count > kLayerTaps ? count - kLayerTaps : 0); n < count; ++n) {
+        const LayerTap& t = m_layerStatus->taps[n % kLayerTaps];
+        std::erase_if(m_taps, [&](const PadTap& old) { return old.key == t.key; });
+        m_taps.push_back({t.key, {t.x, t.y, t.z}});
+    }
+    m_tapsSeen = count;
+    m_config.pad.place = fitPad(m_config.pad.place, m_taps);
+    m_config = Config::parse(m_config.serialize());  // begrenzt auf die erlaubten Werte
+    changed();
+    m_unsaved = !saveConfig(m_config);
+}
+
+void App::updateNudgeKeys() {
+    const bool on = m_config.wheel.outline || m_config.pad.align;
     if (on == m_nudgeKeys) return;
     m_nudgeKeys = on;
     for (int i = 0; i < static_cast<int>(std::size(kNudges)); ++i) {
         if (!on) {
             UnregisterHotKey(m_window, kHotkeyNudge + i);
         } else if (!RegisterHotKey(m_window, kHotkeyNudge + i, MOD_CONTROL | MOD_ALT, kNudges[i].key)) {
-            logLine("Taste %u zum Ausrichten des Lenkrads ist schon belegt", kNudges[i].key);
+            logLine("Taste %u zum Ausrichten ist schon belegt", kNudges[i].key);
         }
     }
 }
@@ -238,13 +294,21 @@ void App::hotkey(int id) {
         case kHotkeyWheel:
             if (m_iracing.simulation) setOutline(!m_config.wheel.outline && drivenCar() >= 0);
             break;
+        case kHotkeyPad:
+            m_config.pad.enabled = !m_config.pad.enabled;
+            if (!m_config.pad.enabled && m_config.pad.align) setPadAlign(false);
+            changed();
+            break;
+        case kHotkeyPadAlign:
+            if (m_iracing.simulation) setPadAlign(!m_config.pad.align && m_layerStatus.has_value());
+            break;
         default:
             if (id >= kHotkeyNudge && id < kHotkeyNudge + static_cast<int>(std::size(kNudges))) {
                 const Nudge& nudge = kNudges[id - kHotkeyNudge];
-                m_config.wheel.cars[m_wheelCar].*nudge.value += nudge.step;
+                alignedPlacement().*nudge.value += nudge.step;
                 m_config = Config::parse(m_config.serialize());  // begrenzt auf die erlaubten Werte
                 changed();
-                m_unsaved = !saveConfig(m_config);  // sofort, damit der Umriss der Taste folgt
+                m_unsaved = !saveConfig(m_config);  // sofort, damit das Bild der Taste folgt
             }
             return;
     }
@@ -494,6 +558,124 @@ void App::drawWheelTab() {
     drawPreview(true);
 }
 
+bool App::updatePadImage() {
+    PadConfig wanted = m_config.pad;
+    wanted.align = false;
+    wanted.brightness = 1;
+    if (m_padViews[0] && m_padViews[1] && m_padDrawn && samePadImage(*m_padDrawn, wanted)) return true;
+    const PadImage image = drawPad(wanted);
+    const CD3D11_TEXTURE2D_DESC desc(DXGI_FORMAT_R8G8B8A8_UNORM, image.width, image.height, 1, 1, D3D11_BIND_SHADER_RESOURCE,
+                                     D3D11_USAGE_IMMUTABLE);
+    for (int i = 0; i < 2; ++i) {
+        const D3D11_SUBRESOURCE_DATA data{(i ? image.pressed : image.normal).data(), image.width * 4, 0};
+        ComPtr<ID3D11Texture2D> texture;
+        m_padViews[i].Reset();
+        if (FAILED(m_device->CreateTexture2D(&desc, &data, &texture)) ||
+            FAILED(m_device->CreateShaderResourceView(texture.Get(), nullptr, &m_padViews[i]))) {
+            return false;
+        }
+    }
+    m_padDrawn = wanted;
+    return true;
+}
+
+void App::drawPadTab() {
+    PadConfig& pad = m_config.pad;
+    bool c = ImGui::Checkbox("Nummernpad im Rennen als Buttonbox zeigen", &pad.enabled);
+
+    ImGui::SeparatorText("Tasten beschriften");
+    ImGui::TextWrapped("Taste anklicken oder auf dem Nummernpad drücken, dann beschriften. Was die Taste auslöst, legst du in "
+                       "iRacing unter Options > Controls fest: dort die Funktion anklicken und die Taste drücken.");
+    ImGui::Spacing();
+    if (updatePadImage()) {
+        // Ein Druck auf dem Pad wählt die Taste aus, außer beim Schreiben einer Beschriftung.
+        const uint32_t keys = pressedPadKeys(), fresh = keys & ~m_padPressed;
+        m_padPressed = keys;
+        for (int i = 0; i < kPadKeys && fresh && !ImGui::GetIO().WantTextInput; ++i) {
+            if (fresh >> i & 1) m_padKey = i;
+        }
+        const float scale = ImGui::GetFontSize() * 17 / (kPadWidth * 1.0f);
+        const ImVec2 size{kPadWidth * scale, kPadHeight * scale}, origin = ImGui::GetCursorScreenPos();
+        ImDrawList* const paint = ImGui::GetWindowDrawList();
+        ImGui::Image(reinterpret_cast<ImTextureID>(m_padViews[0].Get()), size);
+        const float pixels = static_cast<float>(padKeyRect(kPadNumLock).right - padKeyRect(kPadNumLock).left) / kPadPitch;
+        const ImVec2 whole{kPadWidth * pixels, kPadHeight * pixels};
+        for (int i = 0; i < kPadKeys; ++i) {
+            const RECT r = padKeyRect(i);
+            const ImVec2 uv0{static_cast<float>(r.left) / whole.x, static_cast<float>(r.top) / whole.y},
+                uv1{static_cast<float>(r.right) / whole.x, static_cast<float>(r.bottom) / whole.y};
+            const ImVec2 a{origin.x + uv0.x * size.x, origin.y + uv0.y * size.y}, b{origin.x + uv1.x * size.x, origin.y + uv1.y * size.y};
+            if (keys >> i & 1) paint->AddImage(reinterpret_cast<ImTextureID>(m_padViews[1].Get()), a, b, uv0, uv1);
+            if (i == m_padKey) paint->AddRect(a, b, IM_COL32_WHITE, 6.0f, 2.0f);
+            if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseClicked(0)) m_padKey = i;
+        }
+
+        ImGui::SameLine(0, ImGui::GetFontSize());
+        ImGui::BeginGroup();
+        PadButton& button = pad.buttons[m_padKey];
+        ImGui::Text("Taste %s", padKeys()[static_cast<size_t>(m_padKey)].name);
+        char label[kPadLabelBytes + 1] = {};
+        button.label.copy(label, kPadLabelBytes);
+        ImGui::PushID(m_padKey);
+        if (ImGui::InputTextWithHint("##label", "Beschriftung", label, sizeof(label))) {
+            button.label = label;
+            c = true;
+        }
+        for (int i = 0; i < kPadColors; ++i) {
+            if (i) ImGui::SameLine();
+            const ImVec4 color = ImGui::ColorConvertU32ToFloat4(padColor(i) | 0xFF000000u);
+            if (i == button.color) ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32_WHITE);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, i == button.color ? 2.0f : 0.0f);
+            const bool current = i == button.color;
+            if (ImGui::ColorButton(padColorName(i), color, ImGuiColorEditFlags_NoTooltip)) {
+                button.color = i;
+                c = true;
+            }
+            ImGui::PopStyleVar();
+            if (current) ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("%s", padColorName(i));
+        }
+        ImGui::PopID();
+        ImGui::EndGroup();
+    }
+
+    ImGui::SeparatorText("Ausrichten");
+    ImGui::TextWrapped("Am besten im stehenden Auto in der Box, denn die Tasten wirken dabei auch in iRacing:");
+    for (const char* step : {"Strg+Alt+B: Die Buttonbox bekommt einen grünen Rand.",
+                             "Mit dem Zeigefinger auf dem echten Pad 7, 9, 3, 1 und 5 drücken und dabei hinsehen. Mit jedem Druck "
+                             "rückt das Bild genauer unter den Finger.",
+                             "Strg+Alt+B: fertig."}) {
+        ImGui::Bullet();
+        ImGui::TextWrapped("%s", step);
+    }
+    const bool ready = m_iracing.simulation && m_layerStatus;
+    bool align = pad.align;
+    ImGui::BeginDisabled(!ready);
+    if (ImGui::Checkbox("Ausrichten", &align)) setPadAlign(align);
+    ImGui::EndDisabled();
+    if (pad.align) {
+        ImGui::SameLine();
+        if (m_layerStatus && m_layerStatus->visibleHands == 0) {
+            ImGui::TextColored(kWarn, "Der Sensor sieht gerade keine Hand.");
+        } else {
+            ImGui::TextColored(kGood, "Erfasste Tasten: %d", static_cast<int>(m_taps.size()));
+        }
+    }
+    ImGui::TextDisabled("Von Hand: Strg+Alt mit Pfeiltasten, Bild auf/ab, Pos1/Ende und Plus/Minus, oder hier:");
+    c |= ImGui::SliderFloat("nach rechts", &pad.place.xMm, -1200.0f, 1200.0f, "%.0f mm");
+    c |= ImGui::SliderFloat("nach oben", &pad.place.yMm, -1200.0f, 600.0f, "%.0f mm");
+    float forward = -pad.place.zMm;
+    c |= ImGui::SliderFloat("nach vorne", &forward, -600.0f, 1200.0f, "%.0f mm");
+    pad.place.zMm = -forward;
+    c |= ImGui::SliderFloat("Neigung", &pad.place.tiltDeg, -180.0f, 180.0f, "%.0f°");
+    ImGui::SetItemTooltip("0° = steht senkrecht, 90° = liegt flach");
+    c |= ImGui::SliderFloat("zur Seite geneigt", &pad.place.leanDeg, -90.0f, 90.0f, "%.0f°");
+    c |= ImGui::SliderFloat("Drehung", &pad.place.turnDeg, -180.0f, 180.0f, "%.0f°");
+    c |= ImGui::SliderFloat("Größe", &pad.place.sizePercent, 70.0f, 200.0f, "%.0f %%");
+    c |= ImGui::SliderFloat("Helligkeit", &pad.brightness, 0.1f, 1.5f, "%.2f");
+    if (c) changed();
+}
+
 void App::drawHelpTab() {
     if (ImGui::BeginTable("keys", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH)) {
         const char* rows[][2] = {
@@ -501,6 +683,8 @@ void App::drawHelpTab() {
             {"Strg+Alt+D", "Zwischen iRacing-Fenster und ganzem Bildschirm wechseln"},
             {"Strg+Alt+H", "Hände ein- und ausblenden (auch im Rennen)"},
             {"Strg+Alt+L", "Lenkrad ausrichten: Umriss in der Brille ein- und ausblenden (nur im Auto)"},
+            {"Strg+Alt+N", "Buttonbox (Nummernpad) ein- und ausblenden"},
+            {"Strg+Alt+B", "Buttonbox ausrichten (nur im Rennen)"},
             {"Strg+Alt+V", "Bild in der Brille zeigen oder Brille für andere Programme freigeben"},
         };
         for (const auto& row : rows) {
@@ -531,6 +715,7 @@ void App::draw() {
                                                                 {"Hände", &App::drawHandsTab},
                                                                 {"Sensor", &App::drawSensorTab},
                                                                 {"Lenkrad", &App::drawWheelTab},
+                                                                {"Buttonbox", &App::drawPadTab},
                                                                 {"Tasten und Hilfe", &App::drawHelpTab}};
         for (const auto& [name, function] : tabs) {
             if (!ImGui::BeginTabItem(name)) continue;
@@ -731,7 +916,7 @@ int App::run(HINSTANCE instance, bool startInTray) {
     Shell_NotifyIconW(NIM_ADD, &m_tray);
 
     const std::pair<int, UINT> keys[] = {{kHotkeyCenter, 'C'}, {kHotkeySource, 'D'}, {kHotkeyHands, 'H'},
-                                         {kHotkeyHeadset, 'V'}, {kHotkeyWheel, 'L'}};
+                                         {kHotkeyHeadset, 'V'}, {kHotkeyWheel, 'L'}, {kHotkeyPad, 'N'}, {kHotkeyPadAlign, 'B'}};
     for (const auto& [id, key] : keys) {
         if (!RegisterHotKey(m_window, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key)) {
             logLine("Tastenkürzel Strg+Alt+%c ist schon belegt", static_cast<char>(key));
@@ -739,7 +924,7 @@ int App::run(HINSTANCE instance, bool startInTray) {
     }
 
     m_config = loadConfig();
-    m_config.wheel.outline = false;
+    m_config.wheel.outline = m_config.pad.align = false;
     m_autostart = autostartEnabled();
     m_layerInstall = layerInstallState();
     m_leap.setMountType(m_config.mount.type);

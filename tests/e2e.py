@@ -133,6 +133,18 @@ code, text, frames, hands, bad = simulate("umriss", shots="80", SIM_LOADING_MS="
 check("Lenkrad: Dallara P217" in read(app_data / "layer.log"), "Anderes Auto, anderes Lenkrad")
 check(green_share(out / "umriss_80.bmp") > 0.005, f"Umriss ist zu sehen ({green_share(out / 'umriss_80.bmp'):.2%} des Bildes)")
 check(code == 0 and bad == 0, "auch damit keine Fehler")
+print("Nummernpad als Buttonbox")
+# Rote Tasten, grün ist die 5. Die Attrappe hält sie in den Bildern 80 bis 99 gedrückt.
+(app_data / "config.ini").write_text(config + "pad_enabled = 1\npad_size_percent = 200\npad_5_color = 2\npad_5_label = Pit Limiter\n" +
+                                     "".join(f"pad_{key}_color = 1\n" for key in (1, 2, 3, 4, 6, 7, 8, 9)))
+code, text, frames, hands, bad = simulate("buttonbox", frames=110, shots="70,90", SIM_LOADING_MS="3000", SIM_KEY="101")
+shots = [out / "buttonbox_70.bmp", out / "buttonbox_90.bmp"]
+red = pixel_share(shots[1], lambda r, g, b: r > 110 and g < 60 and b < 60)
+check(red > 0.002, f"Tasten sind im Cockpit zu sehen ({red:.2%} des Bildes)")
+loose, held = (pixel_share(shot, lambda r, g, b: g > 150 and r < 110 and b < 140) for shot in shots)
+check(loose < 0.00002 and held > 0.0002, f"Gedrückte Taste leuchtet ({loose:.3%} des Bildes vorher, {held:.3%} gedrückt)")
+check(code == 0 and bad == 0, "auch damit keine Fehler")
+
 (app_data / "config.ini").write_text(config.replace("sensor_position = 1", "sensor_position = 0"))
 
 print("Laufzeit lehnt die Hand-Ebenen ab")

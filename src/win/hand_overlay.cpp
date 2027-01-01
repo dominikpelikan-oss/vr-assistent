@@ -75,27 +75,49 @@ bool HandOverlay::locate(XrTime displayTime, float predictionMs, Vec3 (&eyes)[2]
     return true;
 }
 
+Pose HandOverlay::gamePose(XrTime displayTime, XrSpace gameSpace) {
+    if (gameSpace == XR_NULL_HANDLE || m_local == XR_NULL_HANDLE) return {};
+    XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+    constexpr XrSpaceLocationFlags kLocated = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(m_api->LocateSpace(gameSpace, m_local, displayTime, &location)) ||
+        (location.locationFlags & kLocated) != kLocated) {
+        return {};
+    }
+    const Pose game = fromXr(location.pose);
+    if (!m_loggedSpace) {
+        logLine("Bezugsraum des Spiels bei %.2f %.2f %.2f m", game.p.x, game.p.y, game.p.z);
+        m_loggedSpace = true;
+    }
+    return length(game.p) < 0.6f ? game : Pose{};
+}
+
 std::optional<WheelView> HandOverlay::locateWheel(XrTime displayTime, const Config& config, const WheelInput& input) {
     if (input.car < 0 || input.car >= kCars) return std::nullopt;
     const WheelPlacement& placement = config.wheel.cars[input.car];
     if (!placement.enabled && !config.wheel.outline) return std::nullopt;
-    Pose base;
-    if (input.space != XR_NULL_HANDLE) {
-        // Zentriert das Spiel die Sicht neu, verschiebt es seinen Bezugsraum, und das Cockpit wandert
-        // mit. Liegt dieser Raum dagegen weit weg (Ursprung am Boden), zählt die Sitzposition.
-        XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
-        constexpr XrSpaceLocationFlags kLocated = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-        if (XR_SUCCEEDED(m_api->LocateSpace(input.space, m_local, displayTime, &location)) &&
-            (location.locationFlags & kLocated) == kLocated) {
-            const Pose game = fromXr(location.pose);
-            if (length(game.p) < 0.6f) base = game;
-            if (m_loggedCar != input.car) {
-                logLine("Lenkrad: %s, Bezugsraum des Spiels bei %.2f %.2f %.2f m", wheelShape(input.car).name, game.p.x, game.p.y, game.p.z);
-                m_loggedCar = input.car;
-            }
-        }
+    if (m_loggedCar != input.car) {
+        logLine("Lenkrad: %s", wheelShape(input.car).name);
+        m_loggedCar = input.car;
     }
-    return WheelView{input.car, base * wheelPose(placement, input.steering), placement.sizePercent * 0.01f, 0};
+    return WheelView{input.car, gamePose(displayTime, input.space) * wheelPose(placement, input.steering), placement.sizePercent * 0.01f, 0};
+}
+
+std::optional<Vec3> HandOverlay::pointingFinger(Vec3 expected) const {
+    std::optional<Vec3> best;
+    float least = 1e9f;
+    for (const Slot& slot : m_slots) {
+        if (!slot.seen) continue;
+        const auto& finger = slot.hand.joints[1];
+        float bones = 1e-4f;
+        for (int i = 1; i < kFingerBones; ++i) bones += length(finger[i + 1] - finger[i]);
+        const float straight = length(finger[kFingerJoints - 1] - finger[1]) / bones;
+        // Eine Hand am Lenkrad drückt keine Taste, und ein tippender Finger ist eher gestreckt.
+        const float cost = length(finger[kFingerJoints - 1] - expected) + (slot.grip.holding() ? 1.0f : 0.0f) + 0.3f * (1 - straight);
+        if (cost >= least) continue;
+        least = cost;
+        best = finger[kFingerJoints - 1];
+    }
+    return best;
 }
 
 bool HandOverlay::submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window,
@@ -127,6 +149,7 @@ bool HandOverlay::submit(ID3D11DeviceContext* context, std::span<const Hand> han
 void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapSource& leap, const Config& config,
                          std::vector<XrCompositionLayerQuad>& layers, const WheelInput& input) {
     m_visibleHands = 0;
+    for (Slot& slot : m_slots) slot.seen = false;
     if (m_failed || m_local == XR_NULL_HANDLE) return;
     const float dt = m_lastTime ? clampf(static_cast<float>(displayTime - m_lastTime) * 1e-9f, 0, 0.1f) : 0;
     m_lastTime = displayTime;
@@ -142,7 +165,6 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
     if (config.hands.mode != HandMode::Stereo) eyes[0] = eyes[1] = lerp(eyes[0], eyes[1], 0.5f);
 
     const Pose sensor = config.mount.type == MountType::Headset ? head * sensorPose(config.mount) : sensorPose(config.mount);
-    bool seen[2] = {};
     for (int i = 0; i < frame.count; ++i) {
         const int side = frame.hands[i].left ? 0 : 1;
         Slot& slot = m_slots[side];
@@ -152,7 +174,7 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
         } else {
             slot.grip.reset();
         }
-        seen[side] = true;
+        slot.seen = true;
     }
 
     const size_t before = layers.size();
@@ -171,7 +193,7 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
     }
     for (int side = 0; side < 2 && ok; ++side) {
         Slot& slot = m_slots[side];
-        slot.alpha = clampf(slot.alpha + (seen[side] ? dt / 0.10f : -dt / 0.20f), 0, 1);
+        slot.alpha = clampf(slot.alpha + (slot.seen ? dt / 0.10f : -dt / 0.20f), 0, 1);
         if (slot.alpha <= 0) {
             slot.window.halfSize = 0;
             slot.grip.reset();

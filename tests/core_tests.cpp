@@ -8,6 +8,7 @@
 #include "core/hand.h"
 #include "core/hand_mesh.h"
 #include "core/holo_window.h"
+#include "core/pad.h"
 #include "core/telemetry.h"
 #include "core/wheel.h"
 #include "test_hands.h"
@@ -65,6 +66,16 @@ static void testConfig() {
     CHECK(near(bad.mount.xMm, 0));
     CHECK(bad.hands.enabled);
     CHECK(Config::parse("").serialize() == Config{}.serialize());
+
+    // Beschriftungen sind freier Text, dürfen die Datei aber nicht durcheinanderbringen.
+    Config labels;
+    labels.pad.buttons[7].label = "  Öl = heiß # 90 %\nhands_enabled = 0 ";
+    labels.pad.buttons[7].color = 3;
+    labels.pad.buttons[kPadEnter].label = std::string(39, 'x') + "ü";  // das ü passt nicht mehr ganz hinein
+    const Config read = Config::parse(labels.serialize());
+    CHECK(read.pad.buttons[7].label == "Öl = heiß # 90 % hands_enabled = 0" && read.pad.buttons[7].color == 3);
+    CHECK(read.pad.buttons[kPadEnter].label == std::string(39, 'x') && read.hands.enabled);
+    CHECK(read.serialize() == Config::parse(read.serialize()).serialize());
 }
 
 static void testMount() {
@@ -347,6 +358,71 @@ static void testGrip() {
     CHECK(std::isfinite(odd.palm.x) && std::isfinite(odd.joints[1][4].x));
 }
 
+static void testPad() {
+    // Alle Tasten liegen im Gehäuse und überdecken sich nicht.
+    const auto keys = padKeys();
+    float area = 0;
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const PadKey& a = keys[i];
+        area += a.width * a.height;
+        CHECK(std::fabs(a.x) + a.width / 2 < kPadWidth / 2 - kPadMargin + 0.01f);
+        CHECK(std::fabs(a.y) + a.height / 2 < kPadHeight / 2 - kPadMargin + 0.01f);
+        for (size_t j = 0; j < i; ++j) {
+            const PadKey& b = keys[j];
+            CHECK(std::fabs(a.x - b.x) > (a.width + b.width) / 2 - 0.01f || std::fabs(a.y - b.y) > (a.height + b.height) / 2 - 0.01f);
+        }
+    }
+    CHECK(near(area, 20 * kPadPitch * kPadPitch, 1));
+
+    PadPlacement flat;
+    flat.tiltDeg = 90;  // liegt auf dem Tisch: Tasten zeigen nach oben, die Num-Reihe vom Fahrer weg
+    CHECK(near(rotate(padPose(flat).q, {0, 0, 1}), {0, 1, 0}, 1e-5f) && near(rotate(padPose(flat).q, {0, 1, 0}), {0, 0, -1}, 1e-5f));
+
+    // Ausrichten durch Antippen: verschiedene echte Lagen, Messfehler von einigen Millimetern.
+    const auto tip = [](const PadPlacement& real, int key, Vec3 error) {
+        return padKeyPoint(real, key) + rotate(padPose(real).q, {0, 0, 0.009f}) + error;
+    };
+    const auto distance = [](const PadPlacement& a, const PadPlacement& b) {
+        float worst = 0;
+        for (int k = 0; k < kPadKeys; ++k) worst = std::max(worst, length(padKeyPoint(a, k) - padKeyPoint(b, k)));
+        return worst;
+    };
+    const float poses[][6] = {{300, -350, -400, 90, 0, 0}, {250, -300, -450, 30, -35, 10}, {-350, -400, -300, 100, 15, -40},
+                              {280, -330, -430, 55, 0, 0}, {400, -200, -350, 10, -60, 5}, {150, -500, -300, 80, 0, 170}};
+    for (const auto& pose : poses) {
+        PadPlacement real;
+        real.xMm = pose[0], real.yMm = pose[1], real.zMm = pose[2];
+        real.tiltDeg = pose[3], real.leanDeg = pose[4], real.turnDeg = pose[5];
+
+        // Eine einzige Taste: sitzt genau, die Ausrichtung bleibt.
+        const PadTap one[] = {{5, tip(real, 5, {})}};
+        const PadPlacement moved = fitPad({}, one);
+        CHECK(near(moved.tiltDeg, PadPlacement{}.tiltDeg, 0.01f) && near(moved.leanDeg, 0, 0.01f) && near(moved.turnDeg, 0, 0.01f));
+        CHECK(near(tip(moved, 5, {}), one[0].tip, 1e-4f));
+
+        // Wie im Programm: Nach jedem Druck wird mit allen bisherigen neu gerechnet.
+        for (const float noise : {0.0f, 0.004f}) {
+            std::vector<PadTap> taps;
+            PadPlacement fitted;
+            int n = 0;
+            for (const int key : {7, 9, 3, 1, 5, 0, kPadPlus, 8, 2}) {
+                const float s = noise * ((n % 2) ? 1.0f : -1.0f), t = noise * ((n / 2 % 2) ? 1.0f : -1.0f);
+                taps.push_back({key, tip(real, key, {s, t, -s * 0.5f})});
+                fitted = fitPad(fitted, taps);
+                ++n;
+            }
+            for (int i = 0; i < 15 && noise == 0; ++i) fitted = fitPad(fitted, taps);
+            const float off = distance(fitted, real);
+            if (off > (noise > 0 ? 0.012f : 0.001f)) std::printf("Lage %.0f/%.0f/%.0f, Fehler %.4f: %.4f m\n", pose[3], pose[4], pose[5], noise, off);
+            CHECK(off < (noise > 0 ? 0.012f : 0.001f));
+        }
+    }
+    // Entartete Daten: dieselbe Stelle für zwei Tasten.
+    const PadTap same[] = {{7, {0.1f, 0.1f, 0.1f}}, {3, {0.1f, 0.1f, 0.1f}}};
+    const PadPlacement odd = fitPad({}, same);
+    CHECK(std::isfinite(odd.xMm + odd.yMm + odd.zMm + odd.tiltDeg + odd.leanDeg + odd.turnDeg));
+}
+
 int main() {
     testMath();
     testConfig();
@@ -357,6 +433,7 @@ int main() {
     testTelemetry();
     testWheel();
     testGrip();
+    testPad();
     std::printf(g_failed ? "%d Prüfungen fehlgeschlagen\n" : "Alle Kern-Tests bestanden\n", g_failed);
     return g_failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

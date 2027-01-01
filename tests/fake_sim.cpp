@@ -138,6 +138,11 @@ int main(int argc, char** argv) {
             REQUIRE_XR(api.WaitFrame(session, nullptr, &frame));
             REQUIRE_XR(api.BeginFrame(session, nullptr));
 
+            // SIM_KEY: diese Taste abwechselnd 20 Bilder lang halten und loslassen.
+            if (const char* key = std::getenv("SIM_KEY"); key && submitted % 20 == 0) {
+                keybd_event(static_cast<BYTE>(std::atoi(key)), 0, submitted % 40 ? KEYEVENTF_KEYUP : 0, 0);
+            }
+
             XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
             locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
             locate.displayTime = frame.predictedDisplayTime;

@@ -32,17 +32,45 @@ struct HandConfig {
 // Autos, deren Lenkrad das Programm kennt. Reihenfolge wie in wheel.cpp.
 constexpr int kCars = 2;  // 0 = BMW M4 GT3, 1 = Dallara P217 (LMP2)
 
-// Lage des Lenkrads im Spiel, gemessen vom zentrierten Kopf (x = rechts, y = oben, z = nach hinten).
-struct WheelPlacement {
-    bool enabled = false;  // erst nach dem Ausrichten, sonst verschwände die Hand an der falschen Stelle
-    float xMm = 0, yMm = -270, zMm = -520;
-    float tiltDeg = 20;  // Oberkante vom Fahrer weg
+// Lage im Spiel, gemessen vom zentrierten Kopf (x = rechts, y = oben, z = nach hinten).
+struct Placement {
+    float xMm, yMm, zMm;
+    float tiltDeg;  // Oberkante vom Fahrer weg, 0 = senkrecht
     float sizePercent = 100;
+};
+
+struct WheelPlacement : Placement {
+    WheelPlacement() : Placement{0, -270, -520, 20} {}
+    bool enabled = false;  // erst nach dem Ausrichten, sonst verschwände die Hand an der falschen Stelle
 };
 
 struct WheelConfig {
     bool outline = false;  // Umriss zum Ausrichten in der Brille zeigen
     WheelPlacement cars[kCars];
+};
+
+constexpr int kPadKeys = 17;
+constexpr int kPadColors = 7;  // siehe pad_image.cpp
+constexpr int kPadLabelBytes = 40;
+
+struct PadPlacement : Placement {
+    PadPlacement() : Placement{280, -330, -430, 55} {}
+    float leanDeg = 0;  // zur Seite geneigt, positiv = zeigt nach rechts
+    float turnDeg = 0;  // in der eigenen Fläche gedreht, positiv = gegen den Uhrzeigersinn
+};
+
+struct PadButton {
+    std::string label;  // UTF-8, leer = Name der Taste
+    int color = 0;
+};
+
+// Externes Nummernpad als Buttonbox. Reihenfolge der Tasten: 0 bis 9, Komma, Enter, +, -, *, /, Num.
+struct PadConfig {
+    bool enabled = false;
+    bool align = false;  // Ausrichten: Jeder Druck auf eine Taste rückt das Pad unter den Finger
+    PadPlacement place;
+    float brightness = 1;
+    PadButton buttons[kPadKeys];
 };
 
 struct PanelConfig {
@@ -58,6 +86,7 @@ struct Config {
     MountConfig mount;
     HandConfig hands;
     WheelConfig wheel;
+    PadConfig pad;
     PanelConfig panel;
 
     // Unbekannte Schlüssel werden ignoriert, ungültige oder fehlende Werte bleiben auf dem
