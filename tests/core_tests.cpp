@@ -473,6 +473,7 @@ static void testPadFunctions() {
     CHECK(pad.buttons[kPadKeys].label == "TC +" && pad.buttons[kPadKeys].signal == padOwnSignal(4));
     CHECK(pad.buttons[4].signal != padOwnSignal(4) && padNeedsBinding(pad.buttons[4]));
     const int limiterSignal = pad.buttons[4].signal;
+    CHECK(limiterSignal == padOwnSignal(kPadDivide) && pad.buttons[kPadDivide].signal == 0 && padReplaced(pad, kPadDivide));
     CHECK(placePad(pad, 4, tc) && valid(pad) && !padReplaced(pad, 4));
     CHECK(pad.buttons[kPadKeys].label == "Pit Limiter" && pad.buttons[kPadKeys].signal == limiterSignal);
     // Werkstaste und Befehl
@@ -497,6 +498,9 @@ static void testPadFunctions() {
     for (int i = 0; i < kPadSlots; ++i) names.push_back("F" + std::to_string(i));
     for (int i = 0; i < kPadSlots; ++i) {
         CHECK(placePad(full, i % kPadKeys, {"", names[static_cast<size_t>(i)].c_str(), "", 0, 0, 0}) && valid(full));
+        // F13 und höher erst, wenn alle 16 Tasten vergeben sind.
+        const bool high = std::any_of(std::begin(full.buttons), std::end(full.buttons), [](const PadButton& b) { return b.signal >= 0x7C && b.signal <= 0x87; });
+        CHECK(high == (i >= kPadKeys - 1));
     }
     const std::string before = [&] { Config c; c.pad = full; return c.serialize(); }();
     CHECK(!placePad(full, 3, limiter));

@@ -46,7 +46,13 @@ float degrees(float rad) { return rad * 180 / kPi; }
 
 // Windows-Tastencodes
 constexpr int kNumLock = 0x90, kSpace = 0x20, kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28, kF1 = 0x70, kF13 = 0x7C;
-constexpr int kExtraSignals = 12;  // F13 bis F24 gibt es auf kaum einer Tastatur, also sind sie frei
+// F13 bis F24 gibt es auf kaum einer Tastatur, also sind sie frei. Ob iRacing sie annimmt, ist
+// ungeklärt, deshalb kommen sie erst dran, wenn alle Tasten des Pads vergeben sind.
+constexpr int kExtraSignals = 12;
+// Reihenfolge, in der Tasten ohne Funktion ihr Signal abgeben: zuerst die, mit denen iRacing ab Werk
+// nicht das Replay steuert, Enter zuletzt.
+constexpr int kSpare[] = {kPadDivide, kPadTimes, kPadMinus, kPadPlus, 9, 2, 0, kPadComma, 8, 7, 6, 5, 4, 3, 1, kPadEnter};
+static_assert(std::size(kSpare) == kPadKeys - 1);
 constexpr std::array<int, kPadKeys> kOwn{0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6E, 0x0D, 0x6B, 0x6D, 0x6A, 0x6F, kNumLock};
 // Jede Funktion, ob auf dem Pad oder in der Ablage, muss ein eigenes Signal finden.
 static_assert(kPadKeys - 1 + kExtraSignals >= kPadSlots);
@@ -227,14 +233,11 @@ void normalizePad(PadConfig& pad) {
     for (int i = 0; i < kPadSlots; ++i) {
         if (!padUsed(pad, i) || all[i].command != 0 || all[i].signal != 0) continue;
         int chosen = i < kPadNumLock && free(kOwn[static_cast<size_t>(i)]) ? kOwn[static_cast<size_t>(i)] : 0;
-        for (int k = 0; k < kPadNumLock && !chosen; ++k) {
-            if (holder(pad, kOwn[static_cast<size_t>(k)]) < 0) chosen = kOwn[static_cast<size_t>(k)];
+        for (const int key : kSpare) {
+            if (!chosen && free(kOwn[static_cast<size_t>(key)])) chosen = kOwn[static_cast<size_t>(key)];
         }
         for (int k = 0; k < kExtraSignals && !chosen; ++k) {
             if (holder(pad, kF13 + k) < 0) chosen = kF13 + k;
-        }
-        for (int k = 0; k < kPadNumLock && !chosen; ++k) {
-            if (free(kOwn[static_cast<size_t>(k)])) chosen = kOwn[static_cast<size_t>(k)];
         }
         if (const int by = holder(pad, chosen); chosen && by >= 0) all[by].signal = 0;
         all[i].signal = chosen;
