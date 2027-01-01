@@ -135,6 +135,7 @@ if not wine:  # Wine kann keine Fenster aufnehmen
     # Farben aus fake_ui.cpp
     share = color_share(out / "menue_90.bmp", 230, 60, 40)
     check(share > 0.003, f"iRacing-Fenster ist auf der Leinwand zu sehen (rote Schaltfläche: {share:.3%} des Bildes)")
+    print("          Windows meldet:", read(out / "zeiger.txt").strip())
     share = color_share(out / "menue_90.bmp", 0, 255, 0)
     check(share > 0.0001, f"Mauszeiger ist auf der Leinwand zu sehen (grüner Zeiger: {share:.3%} des Bildes)")
 begin = time.time()

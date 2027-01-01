@@ -2,6 +2,8 @@
 // einem großen grünen Mauszeiger, damit der Gesamttest ihn in der Brille wiederfindet.
 #include <windows.h>
 
+#include <cstdio>
+#include <string>
 #include <vector>
 
 constexpr int kCursorSize = 32;
@@ -17,6 +19,29 @@ static HCURSOR greenCursor() {
     DeleteObject(info.hbmColor);
     DeleteObject(info.hbmMask);
     return cursor;
+}
+
+// Testrechner ohne Maus zeigen keinen Zeiger. Mit eingeschalteter Tastaturmaus tut Windows es doch.
+static void showCursorWithoutMouse() {
+    MOUSEKEYS keys{sizeof(keys)};
+    SystemParametersInfoW(SPI_GETMOUSEKEYS, sizeof(keys), &keys, 0);
+    keys.dwFlags |= MKF_MOUSEKEYSON | MKF_AVAILABLE;
+    SystemParametersInfoW(SPI_SETMOUSEKEYS, sizeof(keys), &keys, 0);
+}
+
+// Hält für den Gesamttest fest, ob Windows den Zeiger gerade wirklich anzeigt.
+static void logCursor(HWND window) {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"MOCK_OUT", folder, MAX_PATH)) return;
+    CURSORINFO info{sizeof(info)};
+    GetCursorInfo(&info);
+    const bool ours = info.hCursor == reinterpret_cast<HCURSOR>(GetClassLongPtrW(window, GCLP_HCURSOR));
+    if (FILE* f = _wfopen((std::wstring(folder) + L"\\zeiger.txt").c_str(), L"w")) {
+        std::fprintf(f, "%s, Zeiger %s, Position %ld/%ld, Maus angeschlossen: %d\n",
+                     info.flags == CURSOR_SHOWING ? "sichtbar" : info.flags == 0 ? "versteckt" : "unterdrueckt",
+                     ours ? "gruen" : "fremd", info.ptScreenPos.x, info.ptScreenPos.y, GetSystemMetrics(SM_MOUSEPRESENT));
+        std::fclose(f);
+    }
 }
 
 static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -47,6 +72,11 @@ static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         POINT p{600 + step++ % 2, 340};
         ClientToScreen(window, &p);
         SetCursorPos(p.x, p.y);
+        INPUT move{INPUT_MOUSE};
+        move.mi.dx = 1;
+        move.mi.dwFlags = MOUSEEVENTF_MOVE;
+        SendInput(1, &move, sizeof(move));
+        logCursor(window);
         return 0;
     }
     if (message == WM_TIMER) DestroyWindow(window);
@@ -55,6 +85,7 @@ static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    showCursorWithoutMouse();
     WNDCLASSW wc{};
     wc.lpfnWndProc = proc;
     wc.hInstance = instance;
