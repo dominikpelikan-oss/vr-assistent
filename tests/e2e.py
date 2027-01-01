@@ -82,7 +82,7 @@ def simulate(name, exe=tests / "iRacingSim64DX11.exe", frames=90, shots="", **en
     return (code, read(result).strip(), *(map(int, end.groups()) if end else (0, 0, 999)))
 
 
-def share(path, matches):
+def pixel_share(path, matches):
     """Anteil der Pixel, für die matches(rot, grün, blau) gilt."""
     pixels = path.read_bytes()[54:] if path.exists() else b""
     hits = sum(1 for b, g, r in zip(pixels[0::3], pixels[1::3], pixels[2::3]) if matches(r, g, b))
@@ -91,12 +91,12 @@ def share(path, matches):
 
 def color_share(path, red, green, blue):
     """Anteil der Pixel in (ungefähr) dieser Farbe."""
-    return share(path, lambda r, g, b: abs(r - red) < 12 and abs(g - green) < 12 and abs(b - blue) < 12)
+    return pixel_share(path, lambda r, g, b: abs(r - red) < 12 and abs(g - green) < 12 and abs(b - blue) < 12)
 
 
 def green_share(path):
     """Anteil des grünen Lenkrad-Umrisses."""
-    return share(path, lambda r, g, b: g > 60 and g > 1.3 * r and g > 1.3 * b)
+    return pixel_share(path, lambda r, g, b: g > 60 and g > 1.3 * r and g > 1.3 * b)
 
 
 print("Vorbereitung")

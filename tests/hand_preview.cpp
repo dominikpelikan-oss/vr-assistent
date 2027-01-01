@@ -144,21 +144,21 @@ int main(int argc, char** argv) {
             WheelPlacement placement;
             placement.xMm = placement.yMm = 0;
             placement.zMm = -1000 * shot.distance;
-            WheelView wheel{car, wheelPose(placement, shot.steering), 1, shot.opacity};
-            if (shot.turn != 0) wheel.pose.q = axisAngle({0, 1, 0}, shot.turn) * wheel.pose.q;
+            WheelView view{car, wheelPose(placement, shot.steering), 1, shot.opacity};
+            if (shot.turn != 0) view.pose.q = axisAngle({0, 1, 0}, shot.turn) * view.pose.q;
             Hand hands[2];
             for (int i = 0; i < 2; ++i) {
-                hands[i] = transformHand(wheel.pose, seen[i]);
+                hands[i] = transformHand(view.pose, seen[i]);
                 WheelGrip grip;
                 for (int step = 0; shot.grip && step < 60; ++step) {
-                    hands[i] = transformHand(wheel.pose, seen[i]);
-                    hands[i] = grip.apply(hands[i], wheelShape(car), wheel.pose, 1, 1 / 90.0f);
+                    hands[i] = transformHand(view.pose, seen[i]);
+                    hands[i] = grip.apply(hands[i], wheelShape(car), view.pose, 1, 1 / 90.0f);
                 }
             }
             HoloWindow window;
             window.pose.p = {0, 0, -shot.distance};
             window.halfSize = shot.halfSize;
-            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, &wheel) ||
+            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, &view) ||
                 !save(device.Get(), context.Get(), target.Get(), size, folder + "/lenkrad" + std::to_string(car) + "_" + shot.name + ".bmp")) {
                 std::printf("FEHLER: %s\n", shot.name);
                 return 3;
