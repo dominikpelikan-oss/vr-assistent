@@ -16,6 +16,8 @@
 #include "app/resource.h"
 #include "app/setup.h"
 #include "app/system.h"
+#include "app/voice_control.h"
+#include "app/wheel_button.h"
 #include "core/calibration.h"
 #include "core/driver_hand.h"
 #include "win/hand_renderer.h"
@@ -30,6 +32,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
+constexpr UINT kShowMessage = WM_APP + 2;  // wParam: 0 = Hände, 1 = Buttonbox; lParam: zeigen
 constexpr UINT kPreviewSize = 560;
 enum Hotkey { kHotkeyCenter = 1, kHotkeySource, kHotkeyHands, kHotkeyHeadset, kHotkeyWheel, kHotkeyPad, kHotkeyPadAlign, kHotkeyCalibrate, kHotkeyNudge = 100 };
 
@@ -87,6 +90,8 @@ private:
     void dragPad(int slot);
     void catchSignal();
     bool updatePadImage();
+    void drawVoiceTab();
+    void updateVoice();
     void drawHelpTab();
     void drawPreview(bool withWheel = false);
     void renderPreview(bool withWheel);
@@ -140,7 +145,7 @@ private:
     bool m_autostart = false;
 
     // Punkte im Reiter "Einrichten", sortiert wie dort.
-    enum class Fix { None, Layer, Runtime, LeapService, Depth, Arms, Calibrate, Outline, NumLock };
+    enum class Fix { None, Layer, Runtime, LeapService, Depth, Arms, Calibrate, Outline, NumLock, Speech };
     struct Check {
         std::string name;
         ImVec4 color;
@@ -194,6 +199,10 @@ private:
     bool m_padNaming = false;   // neue Funktion: Cursor ins Namensfeld setzen
     bool m_padCatching = false; // wartet auf die Taste, die in iRacing schon belegt ist
     PadKeys m_padKeys;
+
+    VoiceControl m_voice;
+    WheelButton m_wheelButton;
+    Clock::time_point m_voiceSeen{};  // Reiter "Sprache" zuletzt gezeichnet
     std::vector<PadTap> m_taps;  // seit Beginn des Ausrichtens, je Taste der letzte Druck
     uint32_t m_tapsSeen = 0;
 };
@@ -207,6 +216,7 @@ void App::changed() {
     m_menu->setConfig(m_config);
     m_leap.setMountType(m_config.mount.type);
     m_padKeys.update(m_config.pad, m_iracing.simulation);
+    updateVoice();
     m_unsaved = true;
     m_changedAt = Clock::now();
 }
@@ -249,6 +259,7 @@ void App::watch() {
     searchWheel();
     calibrate();
     m_padKeys.update(m_config.pad, m_iracing.simulation);
+    updateVoice();
     if (!m_iracing.simulation && IsWindowVisible(m_window) && Clock::now() >= m_nextSetup) {
         m_setup = readSetup();
         m_nextSetup = Clock::now() + std::chrono::seconds(3);
@@ -269,6 +280,16 @@ void App::watch() {
     if (m_unsaved && Clock::now() - m_changedAt > std::chrono::milliseconds(250)) {
         m_unsaved = !saveConfig(m_config);
     }
+}
+
+// Die Erkennung steht bereit, solange ein Rennen läuft oder der Reiter "Sprache" offen ist.
+void App::updateVoice() {
+    const VoiceConfig& voice = m_config.voice;
+    const bool talkKey = std::any_of(std::begin(m_config.pad.buttons), std::begin(m_config.pad.buttons) + kPadKeys, [](const PadButton& b) { return b.command == kPadTalk; });
+    const bool open = Clock::now() - m_voiceSeen < std::chrono::seconds(20);
+    const bool ready = open || (m_iracing.simulation && (talkKey || !voice.device.empty()));
+    m_voice.update(m_config, m_iracing.simulation, ready);
+    m_wheelButton.watch(voice.enabled && ready && !voice.device.empty() ? std::optional(WheelKnob{voice.device, voice.deviceName, voice.button}) : std::nullopt);
 }
 
 void App::setOutline(bool on) {
@@ -629,6 +650,18 @@ std::vector<App::Check> App::checks() const {
             add({"Nummernpad", kWarn, "Die Num-Taste ist aus, deshalb schickt das Pad Pfeiltasten statt Ziffern.", "Einschalten", Fix::NumLock});
         }
     }
+    if (m_config.voice.enabled) {
+        using State = VoiceStatus::State;
+        const State state = m_voice.status().state;
+        if (state == State::NoLanguage) {
+            add({"Sprachsteuerung", kWarn, "In Windows fehlt die deutsche Spracherkennung. Unter Zeit und Sprache > Sprache das deutsche Sprachpaket mit "
+                 "\"Spracherkennung\" laden.", "Einstellungen öffnen", Fix::Speech});
+        } else if (state == State::NoMicrophone) {
+            add({"Sprachsteuerung", kWarn, "Windows findet kein Mikrofon."});
+        } else if (state == State::Failed) {
+            add({"Sprachsteuerung", kWarn, "Die Spracherkennung von Windows startet nicht, siehe app.log."});
+        }
+    }
     if (m_elevated) add({"Adminrechte", kBad, "iRacing läuft als Administrator, der VR-Assistent nicht. Tastenkürzel wirken dann im Rennen nicht."});
     if (!m_busyKeys.empty()) add({"Tastenkürzel", kWarn, "Von einem anderen Programm belegt:" + m_busyKeys});
     return list;
@@ -648,6 +681,7 @@ void App::repair(Fix fix) {
         case Fix::Calibrate: startCalibration(true); break;
         case Fix::Outline: setOutline(true); break;
         case Fix::NumLock: switchNumLock(); break;
+        case Fix::Speech: ShellExecuteW(nullptr, L"open", L"ms-settings:regionlanguage", nullptr, nullptr, SW_SHOWNORMAL); return;
         default: break;
     }
     m_repairMessage = ok ? "" : "Das hat nicht geklappt. iRacing beenden und die Windows-Rückfrage mit \"Ja\" bestätigen.";
@@ -1232,6 +1266,8 @@ void App::drawPadFunction() {
         ImGui::TextWrapped("%s", onPad ? "Noch ohne Funktion. Wähle eine aus oder gib der Taste einen Namen." : "Dieser Platz ist frei.");
     } else if (button.command > kPadChat) {
         ImGui::TextWrapped("Schickt Chat-Makro %d. Den Text dafür legst du in iRacing fest.", button.command - kPadChat);
+    } else if (button.command == kPadTalk) {
+        ImGui::TextWrapped("Halten und den Befehl sagen. Alle Sätze stehen im Reiter Sprache.");
     } else if (button.command) {
         ImGui::TextWrapped("Wirkt sofort, sobald du im Auto sitzt. In iRacing ist nichts einzustellen.");
     } else {
@@ -1342,6 +1378,115 @@ void App::drawPadAlign() {
     if (c) changed();
 }
 
+void App::drawVoiceTab() {
+    m_voiceSeen = Clock::now();
+    VoiceConfig& voice = m_config.voice;
+    const VoiceStatus status = m_voice.status();
+    bool c = ImGui::Checkbox("Sprachbefehle", &voice.enabled);
+    ImGui::TextWrapped("Sprechtaste halten, Befehl sagen, loslassen. Das Mikrofon ist nur so lange offen, und nichts verlässt den Rechner.");
+
+    ImGui::SeparatorText("Sprechtaste");
+    int key = -1;
+    for (int i = 0; i < kPadKeys; ++i) {
+        if (m_config.pad.buttons[i].command == kPadTalk) key = i;
+    }
+    if (m_wheelButton.learning()) {
+        ImGui::TextColored(kWarn, "Jetzt den Knopf am Lenkrad drücken ...");
+        ImGui::SameLine();
+        if (ImGui::Button("Abbrechen")) m_wheelButton.learn(false);
+    } else {
+        if (voice.device.empty()) {
+            ImGui::TextUnformatted("Lenkrad: noch kein Knopf gewählt");
+        } else {
+            const bool found = m_wheelButton.found();
+            ImGui::TextColored(found ? kGood : kWarn, "Lenkrad: Knopf %d an \"%s\"%s", voice.button + 1, voice.deviceName.c_str(), found ? "" : " (nicht angeschlossen)");
+        }
+        if (ImGui::Button(voice.device.empty() ? "Knopf wählen ..." : "Anderen Knopf wählen ...")) m_wheelButton.learn(true);
+        ImGui::SetItemTooltip("Nimm einen Knopf, der in iRacing noch nichts auslöst: iRacing bekommt ihn ebenfalls.");
+        if (!voice.device.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Entfernen")) {
+                voice.device.clear();
+                c = true;
+            }
+        }
+    }
+    if (const auto knob = m_wheelButton.learned()) {
+        voice.device = knob->device;
+        voice.deviceName = knob->name;
+        voice.button = knob->button;
+        c = true;
+    }
+    if (key >= 0) {
+        ImGui::TextColored(kGood, "Nummernpad: Taste %s", padKeys()[static_cast<size_t>(key)].name);
+    } else {
+        ImGui::TextWrapped("Nummernpad: Im Reiter Buttonbox die Funktion \"Sprachbefehl\" auf eine Taste legen.");
+    }
+
+    ImGui::SeparatorText("Ausprobieren");
+    using State = VoiceStatus::State;
+    switch (voice.enabled ? status.state : State::Off) {
+        case State::Ready: {
+            ImGui::Button("Hier halten und sprechen", {ImGui::GetFontSize() * 14, 0});
+            m_voice.hold(VoiceControl::Window, ImGui::IsItemActive());
+            ImGui::SameLine();
+            ImGui::ProgressBar(static_cast<float>(status.level) / 100, {-1, 0}, status.listening ? "hört zu" : "");
+            if (!status.heard.empty()) ImGui::Text("Gehört: \"%s\"", status.heard.c_str());
+            ImGui::TextWrapped("%s", status.answer.empty() ? "Zum Beispiel: \"45 Liter tanken\". Ohne iRacing wird nichts ausgeführt." : status.answer.c_str());
+            break;
+        }
+        case State::NoLanguage:
+            ImGui::TextColored(kBad, "In Windows fehlt die deutsche Spracherkennung.");
+            ImGui::TextWrapped("Windows-Einstellungen > Zeit und Sprache > Sprache und Region: bei Deutsch auf ... > Sprachoptionen, dort \"Spracherkennung\" laden. "
+                               "Danach den VR-Assistenten neu starten.");
+            if (ImGui::Button("Einstellungen öffnen")) repair(Fix::Speech);
+            break;
+        case State::NoMicrophone: ImGui::TextColored(kBad, "Windows findet kein Mikrofon."); break;
+        case State::Failed: ImGui::TextColored(kBad, "Die Spracherkennung von Windows startet nicht, siehe app.log."); break;
+        case State::Starting: ImGui::TextDisabled("Spracherkennung wird vorbereitet ..."); break;
+        default: ImGui::TextDisabled("Ausgeschaltet"); break;
+    }
+    if (ImGui::BeginCombo("Mikrofon", voice.microphone.empty() ? "Standardgerät von Windows" : voice.microphone.c_str())) {
+        if (ImGui::Selectable("Standardgerät von Windows", voice.microphone.empty())) {
+            voice.microphone.clear();
+            c = true;
+        }
+        for (const std::string& name : status.microphones) {
+            if (ImGui::Selectable(name.c_str(), name.starts_with(voice.microphone) && !voice.microphone.empty())) {
+                voice.microphone = name;
+                c = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    c |= ImGui::Checkbox("Antworten vorlesen", &voice.speak);
+    if (voice.speak) c |= ImGui::SliderInt("Lautstärke", &voice.volume, 0, 100, "%d %%");
+    if (voice.speak && !status.voice) ImGui::TextColored(kWarn, "Windows hat keine deutsche Stimme, Antworten erscheinen nur in der Brille.");
+
+    ImGui::SeparatorText("Was du sagen kannst");
+    if (ImGui::BeginTable("sentences", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH)) {
+        static constexpr const char* kRows[][2] = {
+            {"Tanken", "45 Liter tanken · 5 Liter mehr · 10 Liter weniger · volltanken · nicht tanken"},
+            {"Reifen", "alle Reifen · keine Reifen · linke, rechte, vordere, hintere Reifen · nur vorne links"},
+            {"Sonst an der Box", "Scheibe reinigen · keine Scheibe · Schnellreparatur · kein Service"},
+            {"Fragen", "Was ist gewählt? · Wie viel Sprit?"},
+            {"Anzeigen in iRacing", "zeige Zeiten, Platz, Abstand, Sprit, Reifen, Box, Auto, Spiegel, Funk"},
+            {"Buttonbox", "der Name der Funktion, zum Beispiel \"TC plus\" oder \"Pit Limiter\""},
+            {"VR-Assistent", "Hände aus · Hände an · Buttonbox aus · Buttonbox an"},
+        };
+        for (const auto& row : kRows) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(row[0]);
+            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", row[1]);
+        }
+        ImGui::EndTable();
+    }
+    ImGui::TextDisabled("Starter und Zündung gehen mit Absicht nicht per Sprache.");
+    if (c) changed();
+}
+
 void App::drawHelpTab() {
     if (ImGui::BeginTable("keys", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH)) {
         const char* rows[][2] = {
@@ -1387,6 +1532,7 @@ void App::draw() {
                                                                 {"Sensor", &App::drawSensorTab},
                                                                 {"Lenkrad", &App::drawWheelTab},
                                                                 {"Buttonbox", &App::drawPadTab},
+                                                                {"Sprache", &App::drawVoiceTab},
                                                                 {"Hilfe", &App::drawHelpTab}};
         for (const auto& [name, function] : tabs) {
             if (!ImGui::BeginTabItem(name)) continue;
@@ -1558,6 +1704,9 @@ LRESULT App::handle(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
             }
             return 0;
         case WM_HOTKEY: hotkey(static_cast<int>(wparam)); return 0;
+        case kShowMessage:
+            if ((wparam ? m_config.pad.enabled : m_config.hands.enabled) != (lparam != 0)) hotkey(wparam ? kHotkeyPad : kHotkeyHands);
+            return 0;
         case WM_CLOSE:  // Schließen legt das Programm in den Infobereich
             ShowWindow(window, SW_HIDE);
             return 0;
@@ -1610,6 +1759,9 @@ int App::run(HINSTANCE instance, bool startInTray) {
     m_leap.setMountType(m_config.mount.type);
     m_menu = std::make_unique<MenuSession>(m_leap, m_mesh);
     m_menu->setConfig(m_config);
+    m_padKeys.onTalk([this](bool down) { m_voice.hold(VoiceControl::Pad, down); });
+    m_voice.start([this](VoiceAction what, bool on) { PostMessageW(m_window, kShowMessage, what == VoiceAction::Pad, on); });
+    m_wheelButton.start(m_window, [this](bool down) { m_voice.hold(VoiceControl::Wheel, down); });
     watch();
     if (!startInTray) show();
 
@@ -1645,6 +1797,8 @@ int App::run(HINSTANCE instance, bool startInTray) {
         if (wait > 0) MsgWaitForMultipleObjectsEx(0, nullptr, static_cast<DWORD>(wait), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
 
+    m_wheelButton.stop();
+    m_voice.stop();
     if (m_cage) ClipCursor(nullptr);
     if (m_unsaved) saveConfig(m_config);
     m_menu.reset();

@@ -20,6 +20,7 @@
 #include "core/road_shake.h"
 #include "core/shadow.h"
 #include "core/telemetry.h"
+#include "core/voice.h"
 #include "core/wheel.h"
 #include "core/wheel_finder.h"
 #include "depth_scene.h"
@@ -229,6 +230,91 @@ static void testShadow() {
         const Vec3 c = clip(m, hand.palm - sunny.direction * 0.15f);
         CHECK(std::fabs(c.x) < 1 && std::fabs(c.y) < 1);
     }
+}
+
+static void testVoice() {
+    PadConfig pad;
+    const auto named = [](const char* label) {
+        const auto all = padCatalog();
+        return *std::find_if(all.begin(), all.end(), [&](const PadFunction& f) { return std::string_view(f.label) == label; });
+    };
+    int slot = 0;
+    for (const char* label : {"TC +", "TC −", "TC 2 +", "Pit Limiter", "Starter", "Zündung", "Sprechen", "Chat 1", "Tanken +5 L", "Sprachbefehl", "Reifen"}) {
+        CHECK(placePad(pad, slot++, named(label)));
+    }
+    CHECK(pad.buttons[9].command == kPadTalk && padReplaced(pad, 9) && !padNeedsBinding(pad.buttons[9]));
+    const std::vector<VoicePhrase> phrases = voicePhrases(pad);
+    const auto find = [&](std::string_view text) { return findVoiceCommand(phrases, text); };
+    // Jeder Satz führt zu seinem Befehl, keiner kommt doppelt vor.
+    for (const VoicePhrase& p : phrases) {
+        std::string text = p.text;
+        if (const size_t at = text.find('#'); at != std::string::npos) text.replace(at, 1, "fünfundvierzig");
+        const auto c = find(text);
+        CHECK(c && c->action == p.command.action && c->signal == p.command.signal && c->command == p.command.command);
+        CHECK(c && (p.text.find('#') == std::string::npos || c->value == 45));
+        CHECK(std::count_if(phrases.begin(), phrases.end(), [&](const VoicePhrase& q) { return q.text == p.text; }) == 1);
+        CHECK(!voiceMeaning(p.command).empty());
+    }
+    // Zahlen: jede Sprechweise gehört zu genau einer.
+    for (int n = 1; n <= kVoiceLargest; ++n) {
+        CHECK(!numberWords(n).empty());
+        for (const std::string& word : numberWords(n)) CHECK(find(word + " Liter")->value == n);
+        CHECK(find(std::to_string(n) + " Liter tanken")->value == n);
+    }
+    CHECK(numberWords(17)[0] == "siebzehn" && numberWords(66)[0] == "sechsundsechzig" && numberWords(101)[0] == "hunderteins" && numberWords(71)[0] == "einundsiebzig");
+    CHECK(numberWords(0).empty() && numberWords(201).empty() && !find("201 Liter") && !find("Liter") && !find("") && !find("viele Liter"));
+    CHECK(find("Alle Reifen")->value == 15 && find("KEINE REIFEN")->value == 0 && find("Hände aus")->value == 0 && find("HÄNDE AN")->value == 1);
+    CHECK(find("TC plus")->signal == pad.buttons[0].signal && find("TC minus")->signal == pad.buttons[1].signal && find("TC zwei plus")->signal == pad.buttons[2].signal);
+    CHECK(find("Pit Limiter")->signal == pad.buttons[3].signal && find("Chat eins")->command == kPadChat + 1 && find("zeige Reifen")->signal == 0x74);
+    for (const char* text : {"Starter", "Zündung", "Sprechen", "Sprachbefehl", "Reifen alle", "alle Reifen bitte"}) CHECK(!find(text));
+    CHECK(find("Reifen")->action == VoiceAction::Press);
+
+    // Wirkung im Auto: iRacing übernimmt die Nachrichten (nachgebildet), die Antwort nennt den wirklichen Stand.
+    DashState dash;
+    dash.pitKnown = true;
+    dash.fuelLiters = 30, dash.fuelShare = 0.25f;
+    dash.pit = {0x10 | 0x03, 20};
+    const auto say = [&](std::string_view text) {
+        const DashState before = dash;
+        for (const SimMessage& m : voiceMessages(*find(text), dash)) {
+            int& s = dash.pit.services;
+            CHECK(m.type == 9 || m.type == 8);
+            if (m.type != 9) continue;
+            if (m.mode == 0) s = 0;
+            if (m.mode == 1) s |= 0x20;
+            if (m.mode == 2) s |= 0x10, dash.pit.fuelLiters = std::min(static_cast<float>(m.value), 120.0f);
+            if (m.mode >= 3 && m.mode <= 6) s |= 1 << (m.mode - 3);
+            if (m.mode == 7) s &= ~0x0F;
+            if (m.mode == 8) s |= 0x40;
+            if (m.mode == 9) s &= ~0x20;
+            if (m.mode == 10) s &= ~0x40;
+            if (m.mode == 11) s &= ~0x10;
+        }
+        CHECK(voiceDone(*find(text), before, dash));
+        return voiceAnswer(*find(text), before, dash);
+    };
+    CHECK(say("fünfundvierzig Liter") == "Tanken: 45 Liter" && dash.pit.services == 0x13);
+    CHECK(say("zehn Liter mehr") == "Tanken: 55 Liter" && say("fünf Liter weniger") == "Tanken: 50 Liter");
+    CHECK(say("volltanken") == "Tanken: 120 Liter" && say("hundertfünfzig Liter") == "Tanken: 120 Liter" && say("zehn Liter mehr") == "Tanken: 120 Liter");
+    CHECK(say("linke Reifen") == "Linke Reifen" && (dash.pit.services & 15) == 5 && say("nur hinten rechts") == "Reifen hinten rechts");
+    CHECK(say("alle Reifen") == "Alle Reifen" && say("Scheibe") == "Scheibe reinigen" && say("Schnellreparatur") == "Schnellreparatur");
+    CHECK(say("was ist gewählt") == "Gewählt: 120 Liter, Alle Reifen, Scheibe, Schnellreparatur");
+    CHECK(say("nicht tanken") == "Nicht tanken" && say("keine Reifen") == "Keine Reifen" && say("keine Scheibe") == "Scheibe nicht reinigen" && dash.pit.services == 0x40);
+    CHECK(say("kein Service") == "Kein Service" && say("was ist gewählt") == "Nichts gewählt" && say("wie viel Sprit") == "Im Tank: 30 Liter");
+    CHECK(say("Chat eins") == "Chat 1" && say("TC plus") == "TC +" && voiceMessages(*find("TC plus"), dash).empty());
+    // iRacing reagiert nicht, das Auto fehlt oder verrät seinen Tank nicht.
+    CHECK(voiceAnswer(*find("alle Reifen"), dash, dash) == "iRacing hat das nicht übernommen" && !voiceDone(*find("zehn Liter"), dash, dash));
+    CHECK(voiceAnswer(*find("alle Reifen"), {}, {}) == "Das geht nur im Auto" && voiceAnswer(*find("wie viel Sprit"), {}, {}) == "Das geht nur im Auto");
+    DashState odd = dash;
+    odd.fuelShare = DashState::kUnknown;
+    CHECK(voiceMessages(*find("volltanken"), odd).empty() && voiceAnswer(*find("volltanken"), odd, odd) == "Die Größe des Tanks ist nicht bekannt");
+
+    // Einstellungen
+    Config config;
+    config.voice = {false, false, 35, "Mikrofon (Pimax)", "{6F1D2B61-D5A0-11CF-BFC7-444553540000}", "Lenkrad", 17};
+    const Config read = Config::parse(config.serialize());
+    CHECK(!read.voice.enabled && !read.voice.speak && read.voice.volume == 35 && read.voice.microphone == config.voice.microphone &&
+          read.voice.device == config.voice.device && read.voice.button == 17);
 }
 
 static void testSkin() {
@@ -1230,6 +1316,7 @@ int main() {
     testSkin();
     testForearm();
     testShadow();
+    testVoice();
     testHoloWindow();
     testTelemetry();
     testIni();

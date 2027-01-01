@@ -74,7 +74,7 @@ bool ShadowMap::init(ID3D11Device* device) {
 bool ShadowMap::cast(ID3D11DeviceContext* context, HandRenderer& renderer, std::span<const Hand> hands, std::span<const float> alphas,
                      const ShadowLight& light, float strength, const HandStyle& style) {
     m_ready = false;
-    if (hands.empty() || light.strength * strength < 0.01f) return true;
+    if (hands.empty() || light.strength * strength < kFaintShadow) return true;
     const LightView view = lightView(hands, light.direction, style.forearms);
     const float empty[4] = {};
     context->ClearRenderTargetView(m_target.Get(), empty);

@@ -20,6 +20,8 @@ jobs:
           cmake --build build --config Release --parallel
       - name: Kern-Tests
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Spracherkennung von Windows (hier nur Englisch vorhanden)
+        run: build/tests/voice_check.exe . englisch
       - name: Handschuhe zeichnen
         run: |
           mkdir handschuhe

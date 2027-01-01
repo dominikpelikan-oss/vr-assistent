@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 
+#include "core/pit.h"
 #include "core/telemetry.h"
 
 namespace vra {
@@ -70,23 +71,18 @@ int holder(const PadConfig& pad, int signal) {
     return -1;
 }
 
-enum Broadcast { kChatCommand = 8, kPitCommand = 9 };
-enum Pit { kPitClear = 0, kPitWindshield, kPitFuel, kPitLeftFront, kPitRightFront, kPitLeftRear, kPitRightRear,
-           kPitClearTires, kPitFastRepair, kPitClearWindshield, kPitClearFastRepair, kPitClearFuel };
-enum PitFlag { kLeftTires = 0x01 | 0x04, kRightTires = 0x02 | 0x08, kAllTires = 0x0F, kFuelFill = 0x10, kWindshieldFlag = 0x20, kFastRepairFlag = 0x40 };
-
-constexpr char kPit[] = "Boxenstopp (wirkt sofort)", kViews[] = "Anzeigen und Auto (Werkstasten von iRacing)",
-               kCar[] = "Einmal in iRacing festlegen", kChats[] = "Chat-Makros (wirkt sofort)";
+constexpr char kStop[] = "Boxenstopp (wirkt sofort)", kViews[] = "Anzeigen und Auto (Werkstasten von iRacing)",
+               kCar[] = "Einmal in iRacing festlegen", kOwnGroup[] = "VR-Assistent", kChats[] = "Chat-Makros (wirkt sofort)";
 constexpr PadFunction kCatalog[] = {
-    {kPit, "Tanken", "an- und abwählen", 2, 0, kPadFuel, kPadPitFuel},
-    {kPit, "Tanken +5 L", "5 Liter mehr", 2, 0, kPadFuelMore, kPadPitFuel},
-    {kPit, "Tanken −5 L", "5 Liter weniger", 2, 0, kPadFuelLess, kPadPitFuel},
-    {kPit, "Alle Reifen", "an- und abwählen", 6, 0, kPadTires, kPadPitTires},
-    {kPit, "Reifen links", "an- und abwählen", 6, 0, kPadTiresLeft, kPadPitTiresLeft},
-    {kPit, "Reifen rechts", "an- und abwählen", 6, 0, kPadTiresRight, kPadPitTiresRight},
-    {kPit, "Scheibe", "Scheibe reinigen an- und abwählen", 3, 0, kPadWindshield, kPadPitWindshield},
-    {kPit, "Fast Repair", "Schnellreparatur an- und abwählen", 1, 0, kPadFastRepair, kPadPitRepair},
-    {kPit, "Kein Service", "alles abwählen", 0, 0, kPadClearPit, 0},
+    {kStop, "Tanken", "an- und abwählen", 2, 0, kPadFuel, kPadPitFuel},
+    {kStop, "Tanken +5 L", "5 Liter mehr", 2, 0, kPadFuelMore, kPadPitFuel},
+    {kStop, "Tanken −5 L", "5 Liter weniger", 2, 0, kPadFuelLess, kPadPitFuel},
+    {kStop, "Alle Reifen", "an- und abwählen", 6, 0, kPadTires, kPadPitTires},
+    {kStop, "Reifen links", "an- und abwählen", 6, 0, kPadTiresLeft, kPadPitTiresLeft},
+    {kStop, "Reifen rechts", "an- und abwählen", 6, 0, kPadTiresRight, kPadPitTiresRight},
+    {kStop, "Scheibe", "Scheibe reinigen an- und abwählen", 3, 0, kPadWindshield, kPadPitWindshield},
+    {kStop, "Fast Repair", "Schnellreparatur an- und abwählen", 1, 0, kPadFastRepair, kPadPitRepair},
+    {kStop, "Kein Service", "alles abwählen", 0, 0, kPadClearPit, 0},
 
     {kViews, "Zeiten", "Lap Timing, F1", 0, kF1, 0, 0},
     {kViews, "Platz", "Standings, F2", 0, kF1 + 1, 0, 0},
@@ -128,6 +124,8 @@ constexpr PadFunction kCatalog[] = {
     {kCar, "Blick links", "Look Left", 0, 0, 0, 0},
     {kCar, "Blick rechts", "Look Right", 0, 0, 0, 0},
     {kCar, "VR Mitte", "Recenter Head Mounted Display", 6, 0, 0, 0},
+
+    {kOwnGroup, "Sprachbefehl", "Halten und sprechen, siehe Reiter Sprache", 6, 0, kPadTalk, 0},
 
     {kChats, "Chat 1", "Auto Chat 1", 0, 0, kPadChat + 1, 0}, {kChats, "Chat 2", "Auto Chat 2", 0, 0, kPadChat + 2, 0},
     {kChats, "Chat 3", "Auto Chat 3", 0, 0, kPadChat + 3, 0}, {kChats, "Chat 4", "Auto Chat 4", 0, 0, kPadChat + 4, 0},
@@ -360,7 +358,7 @@ std::vector<SimMessage> padMessages(int command, const PitState& pit) {
         return out;
     };
     const auto fuel = [&](int liters) {
-        const int amount = std::clamp(static_cast<int>(std::lround(clampf(pit.fuelLiters, 0, 500))) + liters, 1, 500);
+        const int amount = std::clamp(static_cast<int>(std::lround(clampf(pit.fuelLiters, 0, 500))) + liters, 1, kMostFuel);
         return std::vector<SimMessage>{{kPitCommand, kPitFuel, amount}};
     };
     switch (command) {

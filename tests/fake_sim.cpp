@@ -6,6 +6,7 @@
 #include <atomic>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "core/telemetry.h"
@@ -43,6 +44,18 @@ static int g_failures = 0;
 // Fenster und als Rohdaten (raw input); ersetzte Tasten dürfen auf keinem davon durchrutschen.
 static std::string g_messages, g_raw, g_commands;
 static UINT g_broadcast = 0;
+// Auftrag für den Boxenstopp, von den Befehlen verändert wie in iRacing. Anfangs ist Tanken angewählt.
+static int g_services = 0x10;
+static float g_fuel = 40;
+static bool g_pitChanged = false;
+
+static void pitCommand(int mode, int value) {
+    constexpr int kSet[] = {0, 0x20, 0x10, 0x01, 0x02, 0x04, 0x08, 0, 0x40}, kClear[] = {0x7F, 0, 0, 0, 0, 0, 0, 0x0F, 0, 0x20, 0x40, 0x10};
+    if (mode < static_cast<int>(std::size(kSet))) g_services |= kSet[mode];
+    if (mode < static_cast<int>(std::size(kClear))) g_services &= ~kClear[mode];
+    if (mode == 2 && value > 0) g_fuel = static_cast<float>(std::min(value, 110));
+    g_pitChanged = true;
+}
 
 static LRESULT CALLBACK listen(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     const auto note = [](std::string& log, UINT key, bool down) { log += " " + std::to_string(key) + (down ? "" : "-"); };
@@ -57,6 +70,7 @@ static LRESULT CALLBACK listen(HWND window, UINT message, WPARAM wparam, LPARAM 
         }
     } else if (message == g_broadcast && g_broadcast) {
         g_commands += " " + std::to_string(LOWORD(wparam)) + "/" + std::to_string(HIWORD(wparam)) + "/" + std::to_string(LOWORD(lparam));
+        if (LOWORD(wparam) == 9) pitCommand(HIWORD(wparam), LOWORD(lparam));
     }
     // Alt allein öffnet sonst das Systemmenü, und das hält die Attrappe an, bis jemand etwas auswählt.
     if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_KEYMENU) return 0;
@@ -81,9 +95,10 @@ int main(int argc, char** argv) {
     const bool steer = std::getenv("SIM_STEER");
     const char* stopFile = std::getenv("SIM_STOP");
     const auto drive = [steer](int gear) {
-        return test::telemetry(std::getenv("SIM_CAR"), steer ? test::steeringAt(clockSeconds()) : 0.2f, true, 0x10, 40, gear,  // Tanken ist angewählt
+        return test::telemetry(std::getenv("SIM_CAR"), steer ? test::steeringAt(clockSeconds()) : 0.2f, true, g_services, g_fuel, gear,
                                {{"Speed", std::getenv("SIM_KERB") ? 40.0f : 0.0f}, {"TireRF_RumblePitch", std::getenv("SIM_KERB") ? 13.0f : 0.0f},
-                                {"dcTractionControl", static_cast<float>(gear + 2)}, {"dcBrakeBias", 52.5f}, {"SolarAltitude", 0.5f}, {"SolarAzimuth", 1.0f}, {"YawNorth", 0.7f}, {"Skies", 1.0f}, {"Precipitation", 0.0f}},
+                                {"dcTractionControl", static_cast<float>(gear + 2)}, {"dcBrakeBias", 52.5f}, {"SolarAltitude", 0.5f}, {"SolarAzimuth", 1.0f}, {"YawNorth", 0.7f}, {"Skies", 1.0f}, {"Precipitation", 0.0f},
+                                {"FuelLevel", 30.0f}, {"FuelLevelPct", 0.25f}},
                                "   SuitDesignStr: 3,111111,ffcc00,ffffff\n");
     };
     void* telemetry = nullptr;
@@ -111,7 +126,8 @@ int main(int argc, char** argv) {
     // SIM_KEYS: Fenster im Vordergrund; ab Bild 60 diese Tasten nacheinander je 8 Bilder lang drücken.
     std::vector<std::string> keys;
     HWND window = nullptr;
-    if (const char* list = std::getenv("SIM_KEYS")) {
+    // SIM_LISTEN: nur das Fenster, ohne Tasten.
+    if (const char* list = std::getenv("SIM_KEYS"); list || std::getenv("SIM_LISTEN")) {
         for (const char* at = list; at; at = std::strchr(at, ',')) keys.emplace_back(*at == ',' ? ++at : at);
         WNDCLASSW type{};
         type.lpfnWndProc = listen;
@@ -252,6 +268,10 @@ int main(int argc, char** argv) {
                 if (submitted % 16 == (60 + 8) % 16) press(keys[turn].c_str(), false);
             }
             if (submitted == lose) SetEnvironmentVariableA("LEAP_LOST", "1");
+            if (std::exchange(g_pitChanged, false) && telemetry) {
+                const std::vector<uint8_t> data = drive(1);
+                std::memcpy(telemetry, data.data(), data.size());
+            }
             if (submitted >= shift && telemetry) {
                 const std::vector<uint8_t> data = drive(2 + submitted - shift);
                 std::memcpy(telemetry, data.data(), data.size());
@@ -353,7 +373,7 @@ int main(int argc, char** argv) {
         }
         if (depthChain != XR_NULL_HANDLE) EXPECT(XR_SUCCEEDED(api.DestroySwapchain(depthChain)), "Tiefenbild freigeben");
         std::fprintf(g_out, "Bilder: %d\n", submitted);
-        if (!keys.empty()) {
+        if (window) {
             std::fprintf(g_out, "Nachrichten:%s\nRohdaten:%s\nBefehle:%s\n", g_messages.c_str(), g_raw.c_str(), g_commands.c_str());
         }
     }

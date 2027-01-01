@@ -198,7 +198,7 @@ bool HandOverlay::submitShadows(ID3D11DeviceContext* context, std::span<const Ha
                                 const ShadowLight& light, const WheelInput& input, std::vector<XrCompositionLayerQuad>& layers) {
     // Worauf sie fallen, sagt das Tiefenbild des Spiels. Ohne das bleibt nur die Buttonbox.
     const bool depth = input.depth && style.gameDepth && !input.depth->eye(0).empty() && !input.depth->eye(1).empty();
-    if (hands.empty() || !input.shadows || style.mode != HandMode::Stereo || !(depth || input.panel) || light.strength * style.shadows < 0.01f) {
+    if (hands.empty() || !input.shadows || style.mode != HandMode::Stereo || !(depth || input.panel) || light.strength * style.shadows < kFaintShadow) {
         m_shadowWindow.halfSize = 0;
         return true;
     }

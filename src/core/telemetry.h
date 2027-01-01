@@ -19,7 +19,7 @@ constexpr wchar_t kTelemetryMapping[] = L"Local\\IRSDKMemMapFileName";
 enum class Field {
     Steering, OnTrack, Gear, PitServices, PitFuel, Speed, SunAltitude, SunAzimuth, Heading, Skies, Rain,
     AccelUp, AccelSide, AccelForward, RumbleLeftFront, RumbleLeftRear, RumbleRightFront, RumbleRightRear,
-    Traction, Traction2, Abs, BrakeBias, EngineMap, RollFront, RollRear, LimiterSwitch, EngineWarnings, FuelLevel, Count
+    Traction, Traction2, Abs, BrakeBias, EngineMap, RollFront, RollRear, LimiterSwitch, EngineWarnings, FuelLevel, FuelShare, Count
 };
 
 // Die drei Farben des Rennanzugs in der Reihenfolge von iRacing, 0xRRGGBB. -1: unbekannt.
@@ -79,6 +79,7 @@ struct DashState {
     float rollFront = kUnknown, rollRear = kUnknown;
     float limiter = kUnknown;  // 0 oder 1
     float fuelLiters = kUnknown;
+    float fuelShare = kUnknown;  // so voll ist der Tank, 0 bis 1
     bool pitKnown = false;
     PitState pit;
 };

@@ -17,18 +17,26 @@ cbuffer Shadow : register(b2) {
 Texture2D<float2> shadowMap : register(t8);
 SamplerState shadowSampler : register(s1);
 
+// Kann hier überhaupt ein Schatten liegen? Eine einzige Probe.
+bool nearHands(float3 world) {
+    float4 p = float4(world, 1);
+    float2 uv = float2(dot(shadowX, p), dot(shadowY, p));
+    float wide = max(shadowSpread * shadowReach * 0.5, 0.02);
+    return shadowMap.SampleLevel(shadowSampler, uv, log2(wide / shadowTexel) + 0.5).x > 0.002;
+}
+
 // Wie viel Licht Hände und Arme einer Stelle nehmen. slack: So viel höher muss liegen, was Schatten wirft.
 float handShadow(float3 world, float slack) {
     float4 p = float4(world, 1);
     float2 uv = float2(dot(shadowX, p), dot(shadowY, p));
     float height = dot(shadowHeight, p);
     float shade = 0;
-    if (shadowStrength > 0 && abs(uv.x - 0.5) < 0.65 && abs(uv.y - 0.5) < 0.65) {
+    [branch] if (shadowStrength > 0 && abs(uv.x - 0.5) < 0.65 && abs(uv.y - 0.5) < 0.65) {
         // Erst grob: Liegt hier etwas zur Sonne hin, und wie weit weg?
         float wide = max(shadowSpread * shadowReach * 0.5, 0.02);
         float2 rough = shadowMap.SampleLevel(shadowSampler, uv, log2(wide / shadowTexel));
         float away = rough.y * shadowDepth / max(rough.x, 1e-4) - height;
-        if (rough.x > 0.003 && away > -0.05) {
+        [branch] if (rough.x > 0.003 && away > -0.05) {
             // Dann mit dem Rand, der zu diesem Abstand gehört
             float soft = clamp(shadowSpread * away, 0.0016, wide * 0.6);
             float level = log2(max(soft * 0.55 / shadowTexel, 1));
@@ -84,27 +92,33 @@ float seen(float3 world) {
     float3 ray = world - eye, normal = cross(panelX, panelY);
     float slope = dot(ray, normal), hit = dot(panelCenter - eye, normal) / (abs(slope) > 1e-6 ? slope : 1e-6);
     float3 on = eye + ray * hit - panelCenter;
-    bool inside = panelOn > 0 && hit > 0 && abs(dot(on, panelX)) < 1 && abs(dot(on, panelY)) < 1;
+    bool inside = panelOn > 0 && slope < 0 && hit > 0 &&  // von hinten ist die Buttonbox unsichtbar
+                  abs(dot(on, panelX)) < 1 && abs(dot(on, panelY)) < 1;
     return inside ? hit : far;
 }
 float4 psMain(VsOut i) : SV_Target {
     float2 pixel = float2(ddx(i.at.x), ddy(i.at.y));
     float3 middle = center + axisX * (i.at.x * halfWidth) + axisY * (i.at.y * halfHeight) - eye;
     float3 right = axisX * (pixel.x * halfWidth), down = axisY * (pixel.y * halfHeight);
-    // Vier Proben je Bildpunkt, sonst wären die Kanten des Cockpits im Schatten gezackt
+    float f = seen(eye + middle);
+    [branch] if (!(f > 0) || !nearHands(eye + middle * f)) return 0;
+    // An den Kanten des Cockpits vier Proben je Bildpunkt, sonst wären sie im Schatten gezackt
     float3 a = middle + right * 0.375 + down * 0.125, b = middle - right * 0.375 - down * 0.125;
     float3 c = middle - right * 0.125 + down * 0.375, d = middle + right * 0.125 - down * 0.375;
     float fa = seen(eye + a), fb = seen(eye + b), fc = seen(eye + c), fd = seen(eye + d);
+    float flat = max(max(fa, fb), max(fc, fd)) - min(min(fa, fb), min(fc, fd));
     float shade = 0;
-    if (fa > 0) shade += handShadow(eye + a * fa, 0.002);
-    if (fb > 0) shade += handShadow(eye + b * fb, 0.002);
-    if (fc > 0) shade += handShadow(eye + c * fc, 0.002);
-    if (fd > 0) shade += handShadow(eye + d * fd, 0.002);
-    shade *= 0.25;
-    if (shade < 0.004) discard;
+    [branch] if (flat < 0.008 * f) {
+        shade = handShadow(eye + middle * f, 0.002);
+    } else {
+        [branch] if (fa > 0) shade += handShadow(eye + a * fa, 0.002);
+        [branch] if (fb > 0) shade += handShadow(eye + b * fb, 0.002);
+        [branch] if (fc > 0) shade += handShadow(eye + c * fc, 0.002);
+        [branch] if (fd > 0) shade += handShadow(eye + d * fd, 0.002);
+        shade *= 0.25;
+    }
     // Was sich vom Licht abwendet, liegt ohnehin im eigenen Schatten.
     float3 normal = cross(a * fa - b * fb, c * fc - d * fd);
-    float flat = max(max(fa, fb), max(fc, fd)) - min(min(fa, fb), min(fc, fd));
     normal = normalize(normal + float3(0, 1e-12, 0));
     normal *= dot(normal, middle) > 0 ? -1 : 1;
     float facing = smoothstep(-softNormal, 0.25, dot(normal, normalize(shadowHeight.xyz)));

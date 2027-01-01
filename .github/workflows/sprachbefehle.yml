@@ -1,0 +1,32 @@
+# Liest alle deutschen Sprachbefehle vor und prüft, ob die Spracherkennung von Windows sie versteht.
+# Das deutsche Sprachpaket zu laden dauert auf dem Testrechner sehr lange, deshalb nur bei Änderungen daran.
+name: Sprachbefehle
+on:
+  push:
+    paths: [.github/workflows/sprachbefehle.yml, src/core/voice.cpp, src/app/speech.cpp, tests/voice_check.cpp]
+permissions:
+  contents: read
+concurrency:
+  group: sprachbefehle
+  cancel-in-progress: false
+jobs:
+  deutsch:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bauen
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --parallel --target voice_check
+      - name: Deutsches Sprachpaket
+        shell: pwsh
+        run: |
+          foreach ($part in 'Speech','TextToSpeech') {
+            $begin = Get-Date
+            try { Add-WindowsCapability -Online -Name "Language.$part~~~de-DE~0.0.1.0" | Out-Null } catch { "FEHLER $part $_" }
+            "$part $([int]((Get-Date) - $begin).TotalSeconds) s"
+          }
+          'Speech','Speech_OneCore' | % { $r = $_; 'Recognizers','Voices' | % { Get-ChildItem "HKLM:\SOFTWARE\Microsoft\$r\$_\Tokens" -ErrorAction SilentlyContinue | % Name } }
+      - name: Alle Befehle vorlesen und erkennen
+        run: build/tests/voice_check.exe . deutsch

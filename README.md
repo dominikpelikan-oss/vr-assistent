@@ -1,6 +1,6 @@
 # VR-Assistent
 
-Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine Hände in Rennhandschuhen ein, gemessen vom Ultraleap-Sensor. iRacing läuft dabei wie gewohnt im OpenXR-Modus über die Pimax-Laufzeit, ohne SteamVR.
+Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine Hände und Unterarme im Rennanzug ein, gemessen vom Ultraleap-Sensor. iRacing läuft dabei wie gewohnt im OpenXR-Modus über die Pimax-Laufzeit, ohne SteamVR.
 
 - **Hauptmenü:** Sobald iRacing offen ist, erscheint sein Fenster als Leinwand in der Brille. Bedient wird es mit der normalen Maus, der Mauszeiger ist im Bild zu sehen.
 - **Rennen:** Startet die Simulation, gibt das Programm die Brille frei. iRacing lädt dann eine kleine OpenXR-Layer, die den Sensor selbst ausliest und die Hände zeichnet. Garage, Optionen und Replay zeigt iRacing ohnehin selbst in der Brille.
@@ -9,6 +9,8 @@ Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine H�
 - **Im Cockpit:** Lenkrad, Armaturen und alles andere im Auto verdecken die Hände so, wie sie dort liegen.
 - **Handschuhe:** Sie tragen die Farbe deines Rennanzugs, folgen Sonnenstand, Wolken und Regen im Spiel und zittern auf Kerbs.
 - **Buttonbox:** Auf Wunsch erscheint dein externes Nummernpad im Cockpit. Funktionen lassen sich per Maus tauschen, neue kommen aus einer Liste oder von dir. Auf den Tasten stehen Werte aus dem Auto, etwa Traktionskontrolle und Bremsbalance.
+- **Arme und Schatten:** Die Ärmel reichen bis zum Ellbogen. Hände und Arme werfen Schatten auf sich selbst, die Buttonbox und das Cockpit.
+- **Sprachbefehle:** Sprechtaste halten und „45 Liter tanken“ oder „linke Reifen“ sagen. Die Antwort steht in der Brille und wird vorgelesen.
 - **Danach:** Nach dem Rennen kommt das Hauptmenü von allein zurück in die Brille. Dafür bleibt das Programm im Infobereich, greift im Rennen aber weder auf Brille noch Sensor zu.
 
 ## Stand der Erprobung
@@ -139,6 +141,32 @@ Ohne Sensor geht es mit denselben Tasten wie beim Lenkrad oder mit den Reglern i
 - Zahlen in iRacing besser mit der oberen Ziffernreihe tippen: Auf dem Pad kommt sonst die Taste der Funktion an.
 - Hat deine Tastatur selbst einen Nummernblock, leuchten die Tasten auch bei ihm auf. Ebenso meldet sich Enter bei beiden Enter-Tasten.
 
+## Sprachbefehle
+
+Alles im Reiter **Sprache**. Du hältst eine Sprechtaste, sagst den Befehl und lässt los. Oben in der Scheibe steht erst „Ich höre ...“, dann das Ergebnis, auf Wunsch wird es vorgelesen.
+
+1. **Sprechtaste festlegen:** auf **Knopf wählen** klicken und den Knopf am Lenkrad drücken. Nimm einen, der in iRacing noch nichts auslöst, denn iRacing bekommt ihn ebenfalls. Oder im Reiter **Buttonbox** die Funktion **Sprachbefehl** auf eine Taste des Nummernpads legen.
+2. **Ausprobieren:** den Knopf **Hier halten und sprechen** gedrückt halten. Ohne iRacing wird nichts ausgeführt, du siehst nur, was verstanden wurde.
+
+| Wofür | Was du sagen kannst |
+|---|---|
+| Tanken | „45 Liter“, „45 Liter tanken“, „5 Liter mehr“, „10 Liter weniger“, „volltanken“, „nicht tanken“ |
+| Reifen | „alle Reifen“, „keine Reifen“, „linke Reifen“, „rechte Reifen“, „vordere Reifen“, „hintere Reifen“, „nur vorne links“ |
+| Sonst an der Box | „Scheibe reinigen“, „keine Scheibe“, „Schnellreparatur“, „keine Schnellreparatur“, „kein Service“ |
+| Fragen | „Was ist gewählt?“, „Wie viel Sprit?“ |
+| Anzeigen in iRacing | „zeige Zeiten“, „Platz“, „Abstand“, „Sprit“, „Reifen“, „Box“, „Auto“, „Spiegel“ oder „Funk“, immer mit „zeige“ davor |
+| Buttonbox | der Name jeder Funktion, die dort liegt, auch in der Ablage: „TC plus“, „Bremse vorne“, „Pit Limiter“ |
+| VR-Assistent | „Hände aus“, „Hände an“, „Buttonbox aus“, „Buttonbox an“ |
+
+Gut zu wissen:
+
+- Die Reifen gelten immer genau so, wie du sie nennst: „linke Reifen“ wählt die rechten ab.
+- Nach einem Boxenbefehl liest das Programm in iRacing nach, was dort wirklich gewählt ist, und nennt das.
+- Versteht es etwas nur ungefähr, tut es nichts und sagt „Nicht verstanden“.
+- **Starter** und **Zündung** gehen mit Absicht nicht per Sprache.
+- Das Mikrofon ist nur offen, solange du die Sprechtaste hältst. Erkannt wird auf deinem Rechner, nichts geht ins Internet.
+- Nötig ist die deutsche Spracherkennung von Windows. Fehlt sie, steht das im Reiter: Windows-Einstellungen → Zeit und Sprache → Sprache und Region → Deutsch → Sprachoptionen → „Spracherkennung“ laden.
+
 ## Tasten
 
 | Taste | Wirkung |
@@ -172,14 +200,20 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 | Hände bewegen sich am Lenkrad nicht mehr | Der Sensor sieht sie nicht. Im Programm steht unter „Hände in iRacing“, wie viele er gerade erkennt. |
 | Getauschte oder neue Funktionen wirken nicht | Läuft der VR-Assistent? iRacing und er müssen mit denselben Rechten laufen, also beide nicht „als Administrator“. |
 | Buttonbox ist nicht zu sehen | im Reiter „Buttonbox“ einschalten, dann rechts unten neben dem Lenkrad suchen oder neu ausrichten |
+| „Nicht verstanden“ kommt oft | im Reiter „Sprache“ das richtige Mikrofon wählen und beim Ausprobieren auf den Balken achten. Erst sprechen, wenn „Ich höre ...“ erscheint |
+| Mikrofon liefert keinen Ton | Windows-Einstellungen → Datenschutz und Sicherheit → Mikrofon: „Desktop-Apps den Zugriff erlauben“ einschalten |
+| „iRacing hat das nicht übernommen“ | Du musst im Auto sitzen. Manche Serien erlauben zum Beispiel keinen Reifenwechsel |
+| Schatten stören oder kosten zu viel Leistung | im Reiter „Hände“ „Schatten“ senken, 0 schaltet sie ab |
 | Zwei Paar Hände am Lenkrad | in iRacing unter Options → Graphics die Arme des Fahrers abschalten |
 | Hände flackern oder verschwinden im Rennen, obwohl der Status „aktiv“ meldet | in `Dokumente\iRacing\rendererDX11OpenXR.ini` bei geschlossener Simulation den Wert `DepthLayerExtensionEnabled=0` setzen (Empfehlung von OpenKneeboard für Zusatzbilder). Dann gibt es kein Tiefenbild mehr, das Lenkrad muss von Hand ausgerichtet werden. |
 | Keine Hände im Rennen | Status „Hände in iRacing“ lesen, Einzelheiten stehen im Bericht (Reiter „Einrichten“) |
 
-## Handschuhe
+## Handschuhe, Ärmel und Schatten
 
 Handrücken aus Strickstoff, Innenhand aus Wildleder mit Griffnoppen, Knöchelpolster und Klettlasche aus Leder. Streifen, Fingerseiten, Noppen und Einfassung tragen die auffälligste Farbe deines Rennanzugs in iRacing. Wählst du unter „Hände“ selbst eine **Akzentfarbe**, gilt diese.
 
+- **Unterarme:** Die Ärmel tragen die Farben deines Rennanzugs in iRacing (das Muster selbst gibt iRacing nicht heraus). Wo dein Ellbogen ist, misst der Sensor. Abschalten: unter „Hände“ **Ganze Unterarme zeigen**.
+- **Schatten:** Sie folgen dem Sonnenstand im Spiel, sind bei klarem Himmel kräftig, bei Wolken weich und nachts nicht zu sehen. Auf das Cockpit fallen sie nur, wenn iRacing sein Tiefenbild abgibt. Ob das Dach die Sonne gerade verdeckt, weiß das Programm nicht, deshalb sind sie in geschlossenen Autos weicher.
 - **Erschütterungen:** Auf Kerbs zittern die Hände, Bodenwellen federn sie nach. Die Stärke lässt sich unter „Hände“ einstellen, 0 schaltet es ab.
 - **Auflösung:** Steht sie auf „automatisch“, misst das Programm, wie lange die Grafikkarte an den Händen zeichnet, und wählt die höchste Auflösung, die höchstens etwa ein Zwölftel der Zeit je Bild kostet.
 
@@ -197,13 +231,15 @@ ctest --test-dir build -C Release
 
 | Ordner | Inhalt |
 |---|---|
-| `src/core` | Mathematik, Handmodell, Lenkräder, Greifen und Schalten, Lenkradsuche, Selbstkalibrierung, Licht, Erschütterungen, Nummernpad, Telemetrie, Einstellungen (plattformunabhängig, unter Linux testbar) |
+| `src/core` | Mathematik, Handmodell, Lenkräder, Greifen und Schalten, Lenkradsuche, Selbstkalibrierung, Licht, Erschütterungen, Schatten, Nummernpad, Sprachbefehle, Telemetrie, Einstellungen (plattformunabhängig, unter Linux testbar) |
 | `src/win` | Ultraleap-Anbindung, Direct3D-Renderer, OpenXR-Bausteine, genutzt von Programm und Layer |
 | `src/layer` | OpenXR-Layer für iRacing |
-| `src/app` | Programm: Menü-Sitzung, Fensteraufnahme, Oberfläche |
+| `src/app` | Programm: Menü-Sitzung, Fensteraufnahme, Sprachsteuerung, Oberfläche |
 | `tools` | erzeugt die Handschuh-Texturen (`res/glove_textures.bin`) aus den Materialscans |
 | `tests` | Kern-Tests sowie nachgebaute Laufzeit, Sensor und iRacing-Attrappe |
 
 `hand_preview <Ordner>` zeichnet die Handschuhe aus mehreren Blickwinkeln, bei verschiedenem Licht und an beiden hinterlegten Lenkrädern sowie Buttonbox und Anleitungstafel, ganz ohne Brille und Sensor.
+
+`voice_check <Ordner> deutsch` liest alle Sprachbefehle mit der Stimme von Windows vor und prüft, ob die Spracherkennung sie versteht. Das braucht das deutsche Sprachpaket.
 
 `tests/e2e.py <Build> <Ausgabe> [Abschnitt ...]` spielt den ganzen Ablauf durch oder nur einzelne Abschnitte. Das Skript verändert Registry und Programmordner und gehört deshalb nur auf Wegwerf-Systeme. GitHub Actions führt es bei jedem Push aus und legt das fertige Programm als Artefakt `VR-Assistent` ab.

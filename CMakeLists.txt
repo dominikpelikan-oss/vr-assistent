@@ -33,6 +33,7 @@ add_library(core STATIC
     src/core/pad.cpp
     src/core/shadow.cpp
     src/core/telemetry.cpp
+    src/core/voice.cpp
     src/core/wheel.cpp)
 target_include_directories(core PUBLIC src)
 
@@ -119,10 +120,14 @@ add_executable(app WIN32
     src/app/pad_keys.cpp
     src/app/scene_renderer.cpp
     src/app/setup.cpp
+    src/app/sim_commands.cpp
+    src/app/speech.cpp
     src/app/system.cpp
+    src/app/voice_control.cpp
+    src/app/wheel_button.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/glove.rc
     res/app.rc)
-target_link_libraries(app PRIVATE vrwin imgui OpenXR::openxr_loader dxgi dwmapi windowsapp advapi32)
+target_link_libraries(app PRIVATE vrwin imgui OpenXR::openxr_loader dxgi dwmapi windowsapp advapi32 sapi dinput8 dxguid)
 set_target_properties(app PROPERTIES OUTPUT_NAME VR-Assistent)
 if(MSVC)
     target_link_options(app PRIVATE /MANIFEST:NO)  # eigenes Manifest steht in app.rc
@@ -154,7 +159,11 @@ if(VRA_BUILD_TESTS)
     set_target_properties(fake_ui PROPERTIES OUTPUT_NAME iRacingUI)
     add_executable(hand_preview tests/hand_preview.cpp ${CMAKE_CURRENT_BINARY_DIR}/glove.rc)
     target_link_libraries(hand_preview PRIVATE vrwin)
-    set_target_properties(mock_runtime fake_leapc fake_sim fake_ui hand_preview PROPERTIES
+    add_executable(voice_check tests/voice_check.cpp src/app/speech.cpp)
+    target_link_libraries(voice_check PRIVATE vrwin sapi)
+    add_executable(voice_flow tests/voice_flow.cpp src/app/sim_commands.cpp src/app/voice_control.cpp)
+    target_link_libraries(voice_flow PRIVATE vrwin)
+    set_target_properties(mock_runtime fake_leapc fake_sim fake_ui hand_preview voice_check voice_flow PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${VRA_TEST_DIRECTORY})
     add_custom_command(TARGET mock_runtime POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/mock_runtime.json $<TARGET_FILE_DIR:mock_runtime>)

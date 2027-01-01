@@ -10,6 +10,9 @@
 
 namespace vra {
 
+// Schwächere Schatten sieht niemand, etwa bei Nacht. Dann entfällt die ganze Arbeit.
+constexpr float kFaintShadow = 0.03f;
+
 class HandRenderer;
 struct HandStyle;
 

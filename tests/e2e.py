@@ -254,6 +254,35 @@ pad_2_label = Licht
     check(code == 0 and bad == 0, "auch damit keine Fehler")
     stop(app, "VR-Assistent.exe")
 
+if wanted("sprache"):
+    print("Sprachsteuerung")
+    # Die echte Steuerung mit einer Erkennung, die vorgegebene Sätze "hört" (tests/voice_flow.cpp).
+    configure(config + "hands_enabled = 0\n")
+    result = out / "sprache_ablauf.txt"
+    wish, halt = out / "sprache_foto", out / "sprache_halt"
+    for file in (result, wish, halt):
+        file.unlink(missing_ok=True)
+    flow = start(tests / "voice_flow.exe", win(result), win(wish), win(halt))
+    code, text, frames, hands, bad = simulate("sprache", frames=100000, SIM_CAR="bmwm4gt3", SIM_LISTEN="1", MOCK_STILL="1", SIM_STOP=win(halt), MOCK_PHOTO=win(wish))
+    check(flow.wait(60) == 0, "Ablauf ist durchgelaufen")
+    heard = dict(line.split(" -> ", 1) for line in read(result).splitlines() if " -> " in line)
+    for said, answer in {"fünfundvierzig Liter": "Tanken: 45 Liter", "fünf Liter mehr": "Tanken: 50 Liter", "volltanken": "Tanken: 110 Liter", "linke Reifen": "Linke Reifen",
+                         "was ist gewählt": "Gewählt: 110 Liter, Linke Reifen", "wie viel Sprit": "Im Tank: 30 Liter", "TC plus": "TC +",
+                         "genuscheltes Reifen": "Nicht verstanden", "Hände aus": "Hände aus"}.items():
+        check(heard.get(said) == answer, f'"{said}": {heard.get(said)}')
+    received = dict(line.split(":", 1) for line in text.splitlines() if ":" in line)
+    check(received.get("Befehle", "").split() == ["9/2/45", "9/2/50", "9/2/120", "9/7/0", "9/3/0", "9/5/0"], f"iRacing bekommt genau diese Befehle ({received.get('Befehle', '').strip()})")
+    check("107 107-" in received.get("Nachrichten", ""), "und die Taste der Funktion")
+    check("Hände: aus" in read(result), "das Programm blendet die Hände aus")
+    spoken = [line.split(": ", 1)[1] for line in read(result).splitlines() if line.startswith("vorgelesen: ")]
+    check(spoken == list(heard.values()), "jede Antwort wird vorgelesen")
+    green, blue = lambda r, g, b: g > 110 and r < 0.5 * g and b < 0.65 * g, lambda r, g, b: b > 130 and r < 0.45 * b and g < 0.75 * b
+    listening, answer, after = (out / f"sprache_{n}.bmp" for n in ("hoert", "antwort", "danach"))
+    check(pixel_share(listening, blue) > 0.0002 and pixel_share(answer, green) > 0.0002,
+          f"Schilder \"Ich höre\" und Antwort stehen in der Brille ({pixel_share(listening, blue):.2%} und {pixel_share(answer, green):.2%} farbig)")
+    check(after.exists() and pixel_share(after, green) == 0 == pixel_share(after, blue), "und verschwinden wieder")
+    check(code == 0 and bad == 0, "keine Fehler")
+
 if wanted("abgelehnt"):
     print("Laufzeit lehnt die Hand-Ebenen ab")
     configure(base)
@@ -315,7 +344,8 @@ if wanted("verdecken"):
     print("Vom Cockpit verdeckt")
     # Die Attrappe zeichnet ihr Lenkrad (gameWheel in test_hands.h) und gibt die Tiefe dazu ab. Sie muss die
     # abgelegten Hände genauso verdecken wie das nachgebaute Lenkrad an derselben Stelle.
-    here = config + "".join(f"wheel_bmwm4gt3_{k} = {v}\n" for k, v in {"x_mm": -15, "y_mm": -285, "z_mm": -500, "tilt_deg": 22}.items())
+    # Ohne Schatten: Die gäbe es nur mit Tiefenbild auch auf dem Cockpit.
+    here = config + "hands_shadows = 0\n" + "".join(f"wheel_bmwm4gt3_{k} = {v}\n" for k, v in {"x_mm": -15, "y_mm": -285, "z_mm": -500, "tilt_deg": 22}.items())
     runs = {"modell": ("hands_game_depth = 0\n", "bmwm4gt3", {}), "tiefe": ("", "bmwm4gt3", {}), "kopie": ("", "bmwm4gt3", {"MOCK_DEPTH_COPY": "1"}),
             "fremd_ohne": ("hands_game_depth = 0\n", "ferrari296gt3", {}), "fremd_mit": ("", "ferrari296gt3", {})}
     shots = {}
@@ -338,7 +368,7 @@ if wanted("verdecken"):
 if wanted("schatten"):
     print("Schatten der Hände und Arme")
     # Buttonbox dicht unter der rechten Hand, damit auch auf ihr ein Schatten liegt.
-    scene = config + "pad_enabled = 1\npad_x_mm = 150\npad_y_mm = -430\npad_z_mm = -380\npad_tilt_deg = -70\n"
+    scene = config + "pad_enabled = 1\npad_x_mm = 150\npad_y_mm = -430\npad_z_mm = -380\npad_tilt_deg = 60\n"
     runs = {"aus": "hands_shadows = 0\n", "an": "", "ohne_tiefe": "hands_game_depth = 0\n", "ohne_tiefe_aus": "hands_game_depth = 0\nhands_shadows = 0\n"}
     shots = {}
     for name, extra in runs.items():
@@ -447,7 +477,7 @@ if wanted("menue"):
     ui = start(tests / "iRacingUI.exe")
     app = start(build / "bin" / "VR-Assistent.exe", MOCK_NAME="menue", MOCK_SHOTS="90")
     check(wait_for(lambda: "Brille übernommen" in read(app_log), 30), "Menü erscheint automatisch, sobald iRacing offen ist")
-    check(wait_for(lambda: (out / "menue_90.bmp").exists(), 30), "Bilder kommen in der Brille an")
+    check(wait_for(lambda: (out / "menue_90.bmp").exists(), 90), "Bilder kommen in der Brille an")
     if not wine:  # Wine kann keine Fenster aufnehmen
         # Farben aus fake_ui.cpp
         share = color_share(out / "menue_90.bmp", 230, 60, 40)

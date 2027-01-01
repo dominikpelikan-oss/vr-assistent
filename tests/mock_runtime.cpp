@@ -5,6 +5,7 @@
 // Umgebungsvariablen:
 //   MOCK_OUT     Ordner für Protokoll und Bilder
 //   MOCK_SHOTS   Bildnummern, z. B. "40,80"
+//   MOCK_PHOTO   Datei, die jederzeit ein Bild auslöst, siehe unten
 //   MOCK_NAME    Vorsilbe der Dateinamen
 //   MOCK_STILL   "1": Kopf stillhalten, damit sich Bilder vergleichen lassen
 //   MOCK_LOOK    "1": Kopf bewegt sich wie beim Kalibrieren (test_hands.h)
@@ -53,7 +54,7 @@ std::string g_out, g_name;
 std::set<int> g_shots;
 bool g_depthUnreadable = false;  // MOCK_DEPTH_COPY: Tiefenbilder lassen sich nur kopieren
 bool g_reject = false, g_still = false, g_look = false, g_recentered = false;
-std::string g_recenterFile;
+std::string g_recenterFile, g_photoFile;
 
 bool g_session = false, g_running = false;
 ComPtr<ID3D11Device> g_device;
@@ -180,7 +181,7 @@ void writeBmp(const std::string& path, const std::vector<uint8_t>& bgr, int widt
     MoveFileExA(partial.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);  // erst vollständig sichtbar machen
 }
 
-void saveShot(const XrFrameEndInfo& info) {
+void saveShot(const XrFrameEndInfo& info, const std::string& tag) {
     struct Prepared {
         const XrCompositionLayerBaseHeader* header;
         Image images[2];
@@ -245,7 +246,7 @@ void saveShot(const XrFrameEndInfo& info) {
             }
         }
     }
-    writeBmp(g_out + "\\" + g_name + "_" + std::to_string(g_frames) + ".bmp", out, w, h);
+    writeBmp(g_out + "\\" + g_name + "_" + tag + ".bmp", out, w, h);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -264,6 +265,7 @@ XrResult XRAPI_CALL mockCreateInstance(const XrInstanceCreateInfo* info, XrInsta
     g_out = env("MOCK_OUT");
     g_name = env("MOCK_NAME").empty() ? "bild" : env("MOCK_NAME");
     g_reject = env("MOCK_REJECT") == "1";
+    g_photoFile = env("MOCK_PHOTO");
     g_still = env("MOCK_STILL") == "1";
     g_look = env("MOCK_LOOK") == "1";
     g_recenterFile = env("MOCK_RECENTER");
@@ -543,8 +545,18 @@ XrResult XRAPI_CALL mockEndFrame(XrSession, const XrFrameEndInfo* info) {
     if (hands && g_reject) return XR_ERROR_LAYER_INVALID;
     if (hands) ++g_handFrames;
     if (g_shots.count(g_frames)) {
-        saveShot(*info);
+        saveShot(*info, std::to_string(g_frames));
         print("Bild %d: %u Ebenen, %d Hand-Quads", g_frames, info->layerCount, hands);
+    }
+    // Wer fotografieren will, legt die Datei an. Ihr Inhalt wird Teil des Bildnamens, danach verschwindet sie.
+    if (std::FILE* const wish = g_photoFile.empty() ? nullptr : std::fopen(g_photoFile.c_str(), "r")) {
+        char tag[32] = {};
+        const bool read = std::fscanf(wish, "%31s", tag) == 1;
+        std::fclose(wish);
+        if (read) {
+            saveShot(*info, tag);
+            std::remove(g_photoFile.c_str());
+        }
     }
     return XR_SUCCESS;
 }

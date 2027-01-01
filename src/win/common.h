@@ -35,9 +35,9 @@ bool saveConfig(const Config& config);
 // Ändert sich bei jedem Schreiben der Datei; 0, wenn es noch keine gibt.
 uint64_t configTimestamp();
 
-// Kompiliert HLSL mit dem d3dcompiler_47.dll aus System32.
 // Füllt einen Puffer, der mit D3D11_USAGE_DYNAMIC angelegt wurde.
 bool upload(ID3D11DeviceContext* context, ID3D11Buffer* buffer, const void* data, size_t bytes);
+// Kompiliert HLSL mit dem d3dcompiler_47.dll aus System32.
 ComPtr<ID3DBlob> compileShader(const char* source, const char* entry, const char* target);
 
 }  // namespace vra

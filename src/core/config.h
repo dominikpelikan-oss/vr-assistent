@@ -135,6 +135,18 @@ struct PanelConfig {
     bool keepMouseInside = false;
 };
 
+// Sprachbefehle, siehe voice.h.
+struct VoiceConfig {
+    bool enabled = true;
+    bool speak = true;       // Antworten vorlesen
+    int volume = 80;         // Prozent
+    std::string microphone;  // Name des Geräts, leer = Standardgerät von Windows
+    // Knopf am Lenkrad oder an einem anderen Spielgerät, der gehalten wird, solange man spricht
+    std::string device;      // Kennung des Geräts, leer = keiner
+    std::string deviceName;
+    int button = 0;
+};
+
 struct Config {
     MountConfig mount;
     bool offerCalibration = true;  // im stehenden Auto von selbst anbieten, solange nicht kalibriert
@@ -144,6 +156,7 @@ struct Config {
     WheelConfig wheel;
     PadConfig pad;
     PanelConfig panel;
+    VoiceConfig voice;
 
     // Unbekannte Schlüssel werden ignoriert, ungültige oder fehlende Werte bleiben auf dem
     // Vorgabewert, Zahlen werden auf sinnvolle Bereiche begrenzt.
