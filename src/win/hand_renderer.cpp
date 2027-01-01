@@ -148,7 +148,6 @@ bool HandRenderer::createTextures() {
     }
     CD3D11_SAMPLER_DESC sampler(D3D11_DEFAULT);
     sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    sampler.MaxAnisotropy = 4;
     sampler.AddressU = sampler.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
     const HRESULT hr = m_device->CreateSamplerState(&sampler, &m_sampler);
     if (FAILED(hr)) logLine("Handdarstellung: Texturfilter: 0x%08lX", hr);
