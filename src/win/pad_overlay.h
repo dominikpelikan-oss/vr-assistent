@@ -1,4 +1,4 @@
-// Zeigt das Nummernpad als eine feste Bildebene im Cockpit.
+// Zeigt ein Bild als feste Ebene im Cockpit: das Nummernpad oder eine Anleitung.
 #pragma once
 
 #include <memory>
@@ -14,10 +14,10 @@ public:
     ~PadOverlay() { destroy(); }
     void destroy();
 
-    // Hängt das Pad als Ebene an. Ein neues Bild wird nur gezeichnet, wenn sich etwas geändert hat.
-    // Nach einem Fehler bleibt das Pad für diese Sitzung aus.
+    // Hängt das Bild als Ebene an, width und height in Metern. Ein neues Bild wird nur gezeichnet, wenn sich etwas geändert hat.
+    // Nach einem Fehler bleibt es für diese Sitzung aus.
     void render(const XrApi& api, XrSession session, ID3D11Device* device, ID3D11DeviceContext* context, XrSpace space,
-                const Pose& pose, float scale, const std::shared_ptr<const PadImage>& image, uint32_t pressedKeys,
+                const Pose& pose, float width, float height, const std::shared_ptr<const PadImage>& image, uint32_t pressedKeys,
                 std::vector<XrCompositionLayerQuad>& layers);
 
 private:

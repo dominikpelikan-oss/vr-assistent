@@ -8,12 +8,15 @@
 #include <imgui.h>
 
 #include <chrono>
+#include <fstream>
 #include <future>
 
 #include "app/menu_session.h"
 #include "app/pad_keys.h"
 #include "app/resource.h"
+#include "app/setup.h"
 #include "app/system.h"
+#include "core/calibration.h"
 #include "core/driver_hand.h"
 #include "win/hand_renderer.h"
 #include "win/pad_image.h"
@@ -28,7 +31,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kPreviewSize = 560;
-enum Hotkey { kHotkeyCenter = 1, kHotkeySource, kHotkeyHands, kHotkeyHeadset, kHotkeyWheel, kHotkeyPad, kHotkeyPadAlign, kHotkeyNudge = 100 };
+enum Hotkey { kHotkeyCenter = 1, kHotkeySource, kHotkeyHands, kHotkeyHeadset, kHotkeyWheel, kHotkeyPad, kHotkeyPadAlign, kHotkeyCalibrate, kHotkeyNudge = 100 };
 
 // Tasten zum Ausrichten von Lenkrad oder Buttonbox (mit Strg+Alt), nur solange ausgerichtet wird.
 struct Nudge {
@@ -70,6 +73,8 @@ private:
 
     void draw();
     void drawStatus();
+    void drawSetupTab();
+    void drawCalibration();
     void drawMenuTab();
     void drawHandsTab();
     void drawSensorTab();
@@ -89,6 +94,9 @@ private:
     void setPadAlign(bool on);
     void updateNudgeKeys();
     void collectTaps();
+    void calibrate();
+    void startCalibration(bool on);
+    void writeReport();
     Placement& alignedPlacement() {
         return m_config.pad.align ? static_cast<Placement&>(m_config.pad.place) : m_config.wheel.cars[m_wheelCar];
     }
@@ -126,6 +134,31 @@ private:
     LayerInstall m_layerInstall = LayerInstall::Missing;
     std::string m_layerMessage;
     bool m_autostart = false;
+
+    // Punkte im Reiter "Einrichten", sortiert wie dort.
+    enum class Fix { None, Layer, Runtime, LeapService, Depth, Arms, Calibrate, Outline, NumLock };
+    struct Check {
+        const char* name;
+        ImVec4 color;
+        std::string text;
+        const char* button = nullptr;
+        Fix fix = Fix::None;
+    };
+    std::vector<Check> checks() const;
+    void repair(Fix fix);
+    SetupFacts m_setup;
+    Clock::time_point m_nextSetup{};
+    std::string m_busyKeys;   // Tastenkürzel, die ein anderes Programm belegt
+    bool m_elevated = false;  // iRacing läuft mit Adminrechten, dieses Programm nicht
+    std::string m_repairMessage, m_reportMessage;
+
+    Calibrator m_guide;
+    double m_epoch = clockSeconds();
+    uint32_t m_samplesSeen = 0;
+    float m_standing = 0;     // seit wann das Auto mit sichtbaren Händen steht
+    bool m_offered = false;   // in diesem Rennen schon von selbst begonnen
+    bool m_confirm = false;   // Der Umriss wurde von der Kalibrierung gesetzt und soll geprüft werden
+    Hint m_hint = Hint::None; // steht gerade in der Brille
 
     HandRenderer m_previewRenderer;
     bool m_previewOk = false;
@@ -169,6 +202,11 @@ void App::watch() {
         m_simulationSince = Clock::now();
         m_layerStatus.reset();
         m_layerSilent = false;
+        m_guide.clear();
+        m_samplesSeen = 0;
+        m_offered = false;
+        m_elevated = runsElevated(m_iracing.simulation);
+        if (m_elevated) logLine("iRacing läuft mit Adminrechten, Tasten kommen hier nicht an");
     }
 
     m_wanted = !m_iracing.simulation && m_override.value_or(m_config.panel.automatic && m_iracing.ui);
@@ -191,7 +229,12 @@ void App::watch() {
     if (before && !m_iracing.simulation && m_config.wheel.outline) setOutline(false);
     if (before && !m_iracing.simulation && m_config.pad.align) setPadAlign(false);
     collectTaps();
+    calibrate();
     m_padKeys.update(m_config.pad, m_iracing.simulation);
+    if (!m_iracing.simulation && IsWindowVisible(m_window) && Clock::now() >= m_nextSetup) {
+        m_setup = readSetup();
+        m_nextSetup = Clock::now() + std::chrono::seconds(3);
+    }
 
     CaptureTarget target;
     if (m_config.panel.source == PanelSource::IRacing && m_iracing.uiWindow && !IsIconic(m_iracing.uiWindow)) {
@@ -248,6 +291,80 @@ void App::collectTaps() {
     m_config = Config::parse(m_config.serialize());  // begrenzt auf die erlaubten Werte
     changed();
     m_unsaved = !saveConfig(m_config);
+}
+
+// Füttert die Selbstkalibrierung mit den Messungen der Layer und sagt dem Fahrer, was er tun soll.
+void App::calibrate() {
+    Hint wanted = Hint::None;
+    if (!m_iracing.simulation || !m_layerStatus) {
+        m_guide.stop();
+        m_confirm = false;
+        m_hint = wanted;
+        return;
+    }
+    const LayerStatus& s = *m_layerStatus;
+    const float now = static_cast<float>(clockSeconds() - m_epoch);
+    bool moved = false;
+    if (s.sampleCount < m_samplesSeen) m_samplesSeen = 0;  // iRacing wurde neu gestartet
+    for (uint32_t n = std::max(m_samplesSeen, s.sampleCount > kLayerSamples ? s.sampleCount - kLayerSamples : 0); n < s.sampleCount; ++n) {
+        const LayerSample& in = s.samples[n % kLayerSamples];
+        const Pose head{{in.head[0], in.head[1], in.head[2], in.head[3]}, {in.head[4], in.head[5], in.head[6]}};
+        if (in.recentered) {
+            m_guide.recentered(head, m_config);
+            moved = true;
+            continue;
+        }
+        SteerSample sample;
+        sample.seconds = static_cast<float>(in.seconds - m_epoch);
+        sample.steering = in.steering;
+        sample.head = head;
+        for (int side = 0; side < 2; ++side) sample.hands[side] = {in.grip[side], {in.point[side][0], in.point[side][1], in.point[side][2]}};
+        m_guide.add(sample);
+    }
+    m_samplesSeen = s.sampleCount;
+
+    // Wer noch nicht kalibriert hat und im Auto steht, wird von selbst durchgeführt.
+    if (!s.driving || s.speed > 0.5f || !s.visibleHands) m_standing = now;
+    if (m_config.offerCalibration && !m_config.wheel.real.known && !m_offered && !m_guide.active() && now - m_standing > 3) {
+        logLine("Kalibrierung beginnt von selbst");
+        m_guide.start(now, true);
+        m_offered = true;
+    }
+    const Hint before = m_guide.hint();
+    const Calibrator::Result result = m_guide.update(m_config, s.car, now);
+    if (m_guide.hint() != before && (m_guide.hint() == Hint::Done || m_guide.hint() == Hint::Failed)) {
+        const RealWheel& w = m_config.wheel.real;
+        logLine("Kalibrierung %s: Lenkrad %.0f %.0f %.0f mm, Neigung %.1f, Drehung %.1f; Sensor %.0f %.0f %.0f mm, %.1f %.1f %.1f%s%s",
+                result.finished ? "fertig" : "gescheitert", w.xMm, w.yMm, w.zMm, w.tiltDeg, w.yawDeg, m_config.mount.xMm, m_config.mount.yMm,
+                m_config.mount.zMm, m_config.mount.tiltDownDeg, m_config.mount.yawDeg, m_config.mount.rollDeg,
+                m_config.mount.flipped ? ", gedreht montiert" : "", m_config.wheel.steeringReversed ? ", Lenkwinkel umgekehrt" : "");
+        std::ofstream file(dataFolder() / L"kalibrierung.txt", std::ios::binary);
+        file << m_guide.describe();
+    }
+    if (result.changed || moved) changed();
+    constexpr float kRolling = 3;  // m/s
+    if (result.aligned && s.speed < kRolling) {
+        setOutline(true);
+        m_confirm = true;
+    }
+    m_confirm &= m_config.wheel.outline;
+    if (m_confirm && s.speed > kRolling) setOutline(false);  // nicht beim Fahren im Blick stehen
+
+    wanted = m_guide.hint();
+    if (m_guide.active() && m_guide.patient() && s.speed > kRolling) wanted = Hint::None;
+    if (wanted == Hint::None && m_confirm) wanted = Hint::Outline;
+    if (wanted != Hint::None || m_hint != Hint::None) sendHint(m_iracing.simulation, static_cast<int>(wanted), m_guide.progress());
+    m_hint = wanted;
+}
+
+void App::startCalibration(bool on) {
+    if (on) {
+        if (m_config.wheel.outline) setOutline(false);
+        m_guide.start(static_cast<float>(clockSeconds() - m_epoch));
+    } else {
+        m_guide.stop();
+    }
+    m_offered = true;
 }
 
 void App::updateNudgeKeys() {
@@ -316,6 +433,9 @@ void App::hotkey(int id) {
         case kHotkeyPadAlign:
             if (m_iracing.simulation) setPadAlign(!m_config.pad.align && m_layerStatus.has_value());
             break;
+        case kHotkeyCalibrate:
+            if (m_iracing.simulation && m_layerStatus) startCalibration(!m_guide.active());
+            break;
         default:
             if (id >= kHotkeyNudge && id < kHotkeyNudge + static_cast<int>(std::size(kNudges))) {
                 const Nudge& nudge = kNudges[id - kHotkeyNudge];
@@ -336,8 +456,175 @@ void App::changeLayer(const wchar_t* argument) {
     if (ok) m_layerSilent = false;
 }
 
+std::vector<App::Check> App::checks() const {
+    std::vector<Check> list;
+    const auto add = [&list](Check check) { list.push_back(std::move(check)); };
+    const bool racing = m_iracing.simulation != 0;
+
+    const std::string runtime = m_setup.runtime.empty() ? "keine" : m_setup.runtime;
+    if (m_setup.runtimePimax) {
+        add({"OpenXR-Laufzeit", kGood, "Pimax ist eingestellt (" + runtime + ")"});
+    } else if (m_setup.runtimeOverridden) {
+        add({"OpenXR-Laufzeit", kBad, "Die Umgebungsvariable XR_RUNTIME_JSON erzwingt " + runtime + ". Bitte in Windows löschen."});
+    } else if (m_setup.pimaxFound) {
+        add({"OpenXR-Laufzeit", kBad, "Eingestellt ist " + runtime + ", gebraucht wird die von Pimax.", "Auf Pimax umstellen", Fix::Runtime});
+    } else {
+        add({"OpenXR-Laufzeit", kBad, "Eingestellt ist " + runtime + ". Bitte in Pimax Play die OpenXR-Laufzeit von Pimax auswählen."});
+    }
+
+    const auto leap = racing && m_layerStatus ? static_cast<LeapState>(m_layerStatus->leapState) : m_leap.state();
+    switch (leap) {
+        case LeapState::Ready: add({"Ultraleap-Sensor", kGood, "bereit"}); break;
+        case LeapState::SensorMissing: add({"Ultraleap-Sensor", kBad, "Kein Sensor gefunden. Bitte das USB-Kabel prüfen."}); break;
+        case LeapState::ServiceMissing: add({"Ultraleap-Sensor", kBad, "Der Dienst von Ultraleap läuft nicht.", "Dienst starten", Fix::LeapService}); break;
+        case LeapState::SoftwareMissing: add({"Ultraleap-Sensor", kBad, "Die Software \"Ultraleap Hand Tracking\" fehlt. Bitte installieren."}); break;
+        default: add({"Ultraleap-Sensor", kIdle, "wird geprüft ..."}); break;
+    }
+
+    if (m_layerInstall == LayerInstall::Installed) {
+        add({"Hände in iRacing", kGood, "eingerichtet"});
+    } else {
+        const bool missing = m_layerInstall == LayerInstall::Missing;
+        add({"Hände in iRacing", missing ? kBad : kWarn, missing ? "Die Layer ist noch nicht eingerichtet." : "Die eingerichtete Layer ist älter als das Programm.",
+             missing ? "Einrichten" : "Aktualisieren", Fix::Layer});
+    }
+
+    if (!m_setup.iracingOpenXr) {
+        add({"iRacing in OpenXR", kWarn, "iRacing lief auf diesem Rechner noch nie im OpenXR-Modus. Bitte einmal so starten."});
+    } else if (m_setup.iracingDepth == 0) {
+        add({"iRacing in OpenXR", kIdle, "iRacing gibt sein Tiefenbild nicht weiter. Für die Testfahrt ist es besser an: Das Protokoll zeigt dann, ob es sich für die Hände nutzen lässt.",
+             "Einschalten", Fix::Depth});
+    } else {
+        add({"iRacing in OpenXR", kGood, "wurde schon benutzt"});
+    }
+    if (m_config.armsHidden) {
+        add({"Arme des Fahrers", kGood, "in iRacing abgeschaltet"});
+    } else {
+        add({"Arme des Fahrers", kWarn, "In iRacing unter Options > Graphics die Arme des Fahrers abschalten. Das kann nur iRacing selbst.", "Ist erledigt", Fix::Arms});
+    }
+
+    const RealWheel& real = m_config.wheel.real;
+    if (m_guide.active()) {
+        add({"Kalibrierung", kWarn, std::string(hintText(m_guide.hint()).title) + ", " + std::to_string(m_guide.progress()) + " %"});
+    } else if (real.known) {
+        char text[96];
+        std::snprintf(text, sizeof(text), "Dein Lenkrad steht %.0f cm vor und %.0f cm unter den Augen.", -real.zMm / 10, -real.yMm / 10);
+        add({"Kalibrierung", kGood, text});
+    } else if (racing && m_layerStatus) {
+        add({"Kalibrierung", kWarn, "Im stehenden Auto beide Hände ans Lenkrad legen und lenken.", "Jetzt beginnen", Fix::Calibrate});
+    } else {
+        add({"Kalibrierung", kWarn, "Beginnt von selbst, sobald du in iRacing im Auto sitzt und der Sensor deine Hände sieht."});
+    }
+    for (int car = 0; car < kCars; ++car) {
+        if (m_config.wheel.cars[car].enabled) {
+            add({wheelShape(car).name, kGood, "Lenkrad im Spiel ist ausgerichtet"});
+        } else if (drivenCar() == car && real.known) {
+            add({wheelShape(car).name, kWarn, "Lenkrad im Spiel noch nicht ausgerichtet.", "Umriss zeigen", Fix::Outline});
+        } else {
+            add({wheelShape(car).name, kWarn, real.known ? "Lenkrad im Spiel noch nicht ausgerichtet: ins Auto setzen und Strg+Alt+L drücken."
+                                                          : "Lenkrad im Spiel noch nicht ausgerichtet, das folgt nach der Kalibrierung."});
+        }
+    }
+    if (m_config.pad.enabled) {
+        if (m_setup.numLock) {
+            add({"Nummernpad", kGood, "Num-Taste ist an"});
+        } else {
+            add({"Nummernpad", kWarn, "Die Num-Taste ist aus, deshalb schickt das Pad Pfeiltasten statt Ziffern.", "Einschalten", Fix::NumLock});
+        }
+    }
+    if (m_elevated) add({"Adminrechte", kBad, "iRacing läuft als Administrator, der VR-Assistent nicht. Tastenkürzel wirken dann im Rennen nicht."});
+    if (!m_busyKeys.empty()) add({"Tastenkürzel", kWarn, "Von einem anderen Programm belegt:" + m_busyKeys});
+    return list;
+}
+
+void App::repair(Fix fix) {
+    bool ok = true;
+    switch (fix) {
+        case Fix::Layer: changeLayer(L"--install-layer"); return;
+        case Fix::Runtime: ok = runElevated(m_window, L"--use-pimax"); break;
+        case Fix::LeapService: ok = runElevated(m_window, L"--start-leap"); break;
+        case Fix::Depth: ok = !m_iracing.simulation && setIRacingDepth(true); break;
+        case Fix::Arms:
+            m_config.armsHidden = true;
+            changed();
+            break;
+        case Fix::Calibrate: startCalibration(true); break;
+        case Fix::Outline: setOutline(true); break;
+        case Fix::NumLock: switchNumLock(); break;
+        default: break;
+    }
+    m_repairMessage = ok ? "" : "Das hat nicht geklappt. iRacing beenden und die Windows-Rückfrage mit \"Ja\" bestätigen.";
+    m_nextSetup = {};
+}
+
+void App::writeReport() {
+    std::string status;
+    for (const Check& check : checks()) status += std::string(check.name) + ": " + check.text + "\n";
+    const auto path = saveReport(status);
+    m_reportMessage = path.empty() ? "Der Bericht ließ sich nicht schreiben." : "Gespeichert als Bericht.txt";
+    if (path.empty()) return;
+    const std::wstring argument = L"/select,\"" + path.wstring() + L"\"";
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", argument.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Oberfläche
+
+void App::drawSetupTab() {
+    ImGui::TextWrapped("Grün ist erledigt. Beim Rest hilft der Knopf oder der Hinweis.");
+    const auto list = checks();
+    if (ImGui::BeginTable("checks", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH)) {
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 11);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
+        for (size_t i = 0; i < list.size(); ++i) {
+            const Check& check = list[i];
+            ImGui::PushID(static_cast<int>(i));
+            statusLine(check.name, check.color, check.text);
+            if (check.button) {
+                // Was iRacing gerade benutzt, lässt sich nicht ändern.
+                ImGui::BeginDisabled(m_iracing.simulation && (check.fix == Fix::Layer || check.fix == Fix::Runtime || check.fix == Fix::Depth));
+                if (ImGui::Button(check.button)) repair(check.fix);
+                ImGui::EndDisabled();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    for (const std::string& message : {m_layerMessage, m_repairMessage}) {
+        if (!message.empty()) ImGui::TextColored(kBad, "%s", message.c_str());
+    }
+    ImGui::SeparatorText("Nach der ersten Fahrt");
+    ImGui::TextWrapped("Der Bericht fasst alle Protokolle in einer Datei zusammen: was iRacing und Pimax liefern und wie die Kalibrierung lief. "
+                       "Namen von Fahrern stehen nicht darin. Damit lässt sich klären, was noch hakt.");
+    if (ImGui::Button("Bericht speichern")) writeReport();
+    if (!m_reportMessage.empty()) {
+        ImGui::SameLine();
+        ImGui::TextUnformatted(m_reportMessage.c_str());
+    }
+}
+
+void App::drawCalibration() {
+    ImGui::SeparatorText("Kalibrieren durch Lenken");
+    ImGui::TextWrapped("Hände ans Lenkrad, langsam nach links und rechts lenken und dabei umsehen. Daraus ergibt sich, wo dein Lenkrad steht und "
+                       "wie der Sensor sitzt. Die Anleitung erscheint in der Brille.");
+    ImGui::BeginDisabled(!m_iracing.simulation || !m_layerStatus);
+    if (ImGui::Button(m_guide.active() ? "Abbrechen" : "Kalibrieren (Strg+Alt+K)")) startCalibration(!m_guide.active());
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (m_guide.active()) {
+        ImGui::TextColored(kWarn, "%s, %d %%", hintText(m_guide.hint()).title, m_guide.progress());
+    } else {
+        ImGui::TextColored(m_config.wheel.real.known ? kGood : kIdle, m_config.wheel.real.known ? "ist kalibriert" : "noch nicht kalibriert");
+    }
+    bool c = ImGui::Checkbox("Im stehenden Auto von selbst beginnen, solange nicht kalibriert", &m_config.offerCalibration);
+    c |= ImGui::Checkbox("Beim Fahren laufend nachstellen", &m_config.wheel.follow);
+    ImGui::SetItemTooltip("Gleicht aus, wenn du die Sicht neu zentrierst oder sich der Sensor etwas verschiebt.");
+    if (m_config.wheel.real.known && ImGui::Button("Kalibrierung verwerfen")) {
+        m_config.wheel.real = {};
+        c = true;
+    }
+    if (c) changed();
+}
 
 void App::statusLine(const char* label, const ImVec4& color, const std::string& text) {
     ImGui::TableNextRow();
@@ -417,6 +704,9 @@ void App::drawStatus() {
         statusLine("Hände in iRacing", m_layerInstall == LayerInstall::Outdated ? kWarn : kGood,
                    m_layerInstall == LayerInstall::Outdated ? "eingerichtet, aber ältere Version (Reiter \"Hände\")" : "eingerichtet");
     }
+    const auto list = checks();
+    const auto open = std::count_if(list.begin(), list.end(), [](const Check& check) { return check.color.x == kBad.x || check.color.x == kWarn.x; });
+    statusLine("Einrichtung", open ? kWarn : kGood, open == 0 ? "alles erledigt" : std::to_string(open) + (open == 1 ? " Punkt offen" : " Punkte offen") + " (Reiter \"Einrichten\")");
     ImGui::EndTable();
 }
 
@@ -452,9 +742,9 @@ void App::drawPreview(bool withWheel) {
     ImGui::Image(reinterpret_cast<ImTextureID>(m_previewView.Get()), {side, side});
     if (!m_previewHands) ImGui::TextDisabled("Keine Hände im Sichtfeld des Sensors.");
     if (withWheel && m_config.hands.shiftPaddles && m_config.wheel.cars[m_wheelCar].enabled) {
-        for (const int side : {0, 1}) {
-            if (side) ImGui::SameLine();
-            if (ImGui::Button(side ? "Hochschalten" : "Herunterschalten")) m_previewHand[side].pullPaddle();
+        for (const int hand : {0, 1}) {
+            if (hand) ImGui::SameLine();
+            if (ImGui::Button(hand ? "Hochschalten" : "Herunterschalten")) m_previewHand[hand].pullPaddle();
             ImGui::SetItemTooltip("Zeigt die Bewegung in der Vorschau.");
         }
     }
@@ -484,6 +774,7 @@ void App::drawHandsTab() {
     c |= ImGui::RadioButton("Flach (falls Hände doppelt erscheinen)", &mode, 1);
     h.mode = static_cast<HandMode>(mode);
     c |= ImGui::ColorEdit3("Akzentfarbe", h.color);
+    c |= ImGui::Checkbox("Licht wie im Spiel (Sonnenstand, Wolken, Regen)", &h.gameLight);
     c |= ImGui::SliderFloat("Helligkeit", &h.brightness, 0.05f, 2.0f, "%.2f");
     c |= ImGui::SliderFloat("Deckkraft", &h.opacity, 0.1f, 1.0f, "%.2f");
     c |= ImGui::SliderFloat("Vorhersage", &h.predictionMs, 0.0f, 50.0f, "%.0f ms");
@@ -532,10 +823,13 @@ void App::drawSensorTab() {
     c |= ImGui::SliderFloat("Verkippung", &m.rollDeg, -45.0f, 45.0f, "%.1f°");
     c |= ImGui::Checkbox("Sensor ist um 180° gedreht montiert", &m.flipped);
     if (c) changed();
+    drawCalibration();
     drawPreview();
 }
 
 void App::drawWheelTab() {
+    drawCalibration();
+    ImGui::SeparatorText("Lenkrad im Spiel");
     ImGui::TextWrapped("Damit die Finger das Lenkrad im Spiel greifen und dahinter verschwinden, einmal je Auto ausrichten:");
     for (const char* step : {"Ins Auto setzen und die Sicht wie gewohnt zentrieren.",
                              "Strg+Alt+L: In der Brille erscheint der Umriss des Lenkrads.",
@@ -881,6 +1175,7 @@ void App::drawHelpTab() {
             {"Strg+Alt+C", "Leinwand vor mir zentrieren und Maus dorthin holen"},
             {"Strg+Alt+D", "Zwischen iRacing-Fenster und ganzem Bildschirm wechseln"},
             {"Strg+Alt+H", "Hände ein- und ausblenden (auch im Rennen)"},
+            {"Strg+Alt+K", "Kalibrieren durch Lenken beginnen oder abbrechen (nur im Rennen)"},
             {"Strg+Alt+L", "Lenkrad ausrichten: Umriss in der Brille ein- und ausblenden (nur im Auto)"},
             {"Strg+Alt+N", "Buttonbox (Nummernpad) ein- und ausblenden"},
             {"Strg+Alt+B", "Buttonbox ausrichten (nur im Rennen)"},
@@ -896,6 +1191,9 @@ void App::drawHelpTab() {
         ImGui::EndTable();
     }
     ImGui::Spacing();
+    if (ImGui::Checkbox("Protokoll der letzten Fahrt schreiben", &m_config.report)) changed();
+    if (ImGui::Button("Bericht speichern")) writeReport();
+    ImGui::SameLine();
     if (ImGui::Button("Protokoll-Ordner öffnen")) {
         ShellExecuteW(nullptr, L"open", dataFolder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
@@ -910,12 +1208,13 @@ void App::draw() {
     drawStatus();
     ImGui::Spacing();
     if (ImGui::BeginTabBar("tabs")) {
-        const std::pair<const char*, void (App::*)()> tabs[] = {{"Menü in der Brille", &App::drawMenuTab},
+        const std::pair<const char*, void (App::*)()> tabs[] = {{"Einrichten", &App::drawSetupTab},
+                                                                {"Menü", &App::drawMenuTab},
                                                                 {"Hände", &App::drawHandsTab},
                                                                 {"Sensor", &App::drawSensorTab},
                                                                 {"Lenkrad", &App::drawWheelTab},
                                                                 {"Buttonbox", &App::drawPadTab},
-                                                                {"Tasten und Hilfe", &App::drawHelpTab}};
+                                                                {"Hilfe", &App::drawHelpTab}};
         for (const auto& [name, function] : tabs) {
             if (!ImGui::BeginTabItem(name)) continue;
             ImGui::BeginChild("content", {}, ImGuiChildFlags_AlwaysUseWindowPadding);
@@ -937,7 +1236,7 @@ void App::renderPreview(bool withWheel) {
     view.halfSize = 0.36f;
     HandFrame frame = m_leap.sample(0);
     m_previewHands = frame.count;
-    const Pose sensor = sensorPose(m_config.mount);
+    const Pose sensor = (withWheel ? handCorrection(m_config.wheel, m_wheelCar).value_or(Pose{}) : Pose{}) * sensorPose(m_config.mount);
     const WheelPlacement& placement = m_config.wheel.cars[m_wheelCar];
     const WheelView wheel{m_wheelCar, wheelPose(placement, 0), placement.sizePercent * 0.01f, 1};
     if (withWheel) {  // näher heran
@@ -1121,10 +1420,12 @@ int App::run(HINSTANCE instance, bool startInTray) {
     Shell_NotifyIconW(NIM_ADD, &m_tray);
 
     const std::pair<int, UINT> keys[] = {{kHotkeyCenter, 'C'}, {kHotkeySource, 'D'}, {kHotkeyHands, 'H'},
-                                         {kHotkeyHeadset, 'V'}, {kHotkeyWheel, 'L'}, {kHotkeyPad, 'N'}, {kHotkeyPadAlign, 'B'}};
+                                         {kHotkeyHeadset, 'V'}, {kHotkeyWheel, 'L'}, {kHotkeyPad, 'N'}, {kHotkeyPadAlign, 'B'},
+                                         {kHotkeyCalibrate, 'K'}};
     for (const auto& [id, key] : keys) {
         if (!RegisterHotKey(m_window, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key)) {
             logLine("Tastenkürzel Strg+Alt+%c ist schon belegt", static_cast<char>(key));
+            m_busyKeys += std::string(m_busyKeys.empty() ? " Strg+Alt+" : ", Strg+Alt+") + static_cast<char>(key);
         }
     }
 
@@ -1132,6 +1433,7 @@ int App::run(HINSTANCE instance, bool startInTray) {
     m_config.wheel.outline = m_config.pad.align = false;
     m_autostart = autostartEnabled();
     m_layerInstall = layerInstallState();
+    m_setup = readSetup();
     m_leap.setMountType(m_config.mount.type);
     m_menu = std::make_unique<MenuSession>(m_leap, m_mesh);
     m_menu->setConfig(m_config);
@@ -1190,6 +1492,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     const std::wstring_view args = commandLine;
     if (args == L"--install-layer") return installLayer() ? 0 : 1;
     if (args == L"--uninstall-layer") return uninstallLayer() ? 0 : 1;
+    if (args == L"--use-pimax") return usePimaxRuntime() ? 0 : 1;
+    if (args == L"--start-leap") return startLeapService() ? 0 : 1;
 
     const HANDLE mutex = CreateMutexW(nullptr, FALSE, L"VrAssistentSingleInstance");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {

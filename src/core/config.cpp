@@ -48,7 +48,20 @@ void visit(Config& c, Visitor&& v) {
     v("hands_color_b", c.hands.color[2], 0.f, 1.f);
     v("hands_prediction_ms", c.hands.predictionMs, 0.f, 50.f);
 
+    v("hands_game_light", c.hands.gameLight);
+    v("calibration_offer", c.offerCalibration);
+    v("drive_report", c.report);
+    v("iracing_arms_hidden", c.armsHidden);
+
     v("wheel_outline", c.wheel.outline);
+    v("wheel_follow", c.wheel.follow);
+    v("steering_reversed", c.wheel.steeringReversed);
+    v("real_wheel_known", c.wheel.real.known);
+    v("real_wheel_x_mm", c.wheel.real.xMm, -700.f, 700.f);
+    v("real_wheel_y_mm", c.wheel.real.yMm, -1000.f, 400.f);
+    v("real_wheel_z_mm", c.wheel.real.zMm, -1300.f, 100.f);
+    v("real_wheel_tilt_deg", c.wheel.real.tiltDeg, -40.f, 85.f);
+    v("real_wheel_yaw_deg", c.wheel.real.yawDeg, -60.f, 60.f);
     const char* const wheelKeys[kCars][6] = {
         {"wheel_bmwm4gt3_enabled", "wheel_bmwm4gt3_x_mm", "wheel_bmwm4gt3_y_mm", "wheel_bmwm4gt3_z_mm",
          "wheel_bmwm4gt3_tilt_deg", "wheel_bmwm4gt3_size_percent"},

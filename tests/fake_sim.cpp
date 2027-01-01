@@ -3,7 +3,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "core/telemetry.h"
@@ -32,7 +34,7 @@ static int g_failures = 0;
         if (XR_FAILED(r)) {                                                         \
             std::fprintf(g_out, "ABBRUCH: %s = %d\n", #call, r);                    \
             std::fclose(g_out);                                                     \
-            return 2;                                                               \
+            std::_Exit(2);                                                          \
         }                                                                           \
     } while (0)
 
@@ -74,7 +76,14 @@ int main(int argc, char** argv) {
     const int loadingFrames = 30, loadingPause = loading ? std::atoi(loading) / loadingFrames : 0;
 
     // Telemetrie wie iRacing: Auto aus SIM_CAR, Lenkrad etwas nach links gedreht.
-    const auto drive = [](int gear) { return test::telemetry(std::getenv("SIM_CAR"), 0.2f, true, 0x10, 40, gear); };  // Tanken ist angewählt
+    // SIM_STEER: Das Auto steht, und der Fahrer lenkt (siehe test_hands.h). SIM_STOP: Ende, sobald es diese Datei gibt.
+    const bool steer = std::getenv("SIM_STEER");
+    const char* stopFile = std::getenv("SIM_STOP");
+    const auto drive = [steer](int gear) {
+        return test::telemetry(std::getenv("SIM_CAR"), steer ? test::steeringAt(clockSeconds()) : 0.2f, true, 0x10, 40, gear,  // Tanken ist angewählt
+                               {{"Speed", 0}, {"SolarAltitude", 0.5f}, {"SolarAzimuth", 1.0f}, {"YawNorth", 0.7f}, {"Skies", 1}, {"Precipitation", 0}},
+                               "   SuitDesignStr: 3,111111,ffcc00,ffffff\n");
+    };
     void* telemetry = nullptr;
     if (std::getenv("SIM_CAR")) {
         const std::vector<uint8_t> data = drive(1);
@@ -84,6 +93,15 @@ int main(int argc, char** argv) {
         EXPECT(telemetry, "Telemetrie");
         if (telemetry) std::memcpy(telemetry, data.data(), data.size());
     }
+    // Wie iRacing im eigenen Takt, unabhängig von den Bildern.
+    std::atomic<bool> steering = steer && telemetry;
+    std::thread wheel([&] {
+        while (steering) {
+            const std::vector<uint8_t> data = drive(1);
+            std::memcpy(telemetry, data.data(), data.size());
+            Sleep(8);
+        }
+    });
     // SIM_LOSE: ab diesem Bild sieht der Sensor keine Hände mehr. SIM_SHIFT: ab hier mit jedem Bild hochschalten.
     const auto frameFrom = [](const char* name) { return std::getenv(name) ? std::atoi(std::getenv(name)) : 1 << 30; };
     const int lose = frameFrom("SIM_LOSE"), shift = frameFrom("SIM_SHIFT");
@@ -134,11 +152,14 @@ int main(int argc, char** argv) {
     }
     if (FAILED(hr)) {
         std::fprintf(g_out, "ABBRUCH: Direct3D 0x%08lX\n", hr);
-        return 2;
+        std::fclose(g_out);
+        std::_Exit(2);
     }
 
     XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};
     binding.device = device.Get();
+    // SIM_OTHER_GRAPHICS: Für die Layer sieht es aus wie Direct3D 12, die nachgebaute Laufzeit schaut nicht so genau hin.
+    if (std::getenv("SIM_OTHER_GRAPHICS")) binding.type = XR_TYPE_GRAPHICS_BINDING_D3D12_KHR;
     XrSessionCreateInfo sessionInfo{XR_TYPE_SESSION_CREATE_INFO, &binding};
     sessionInfo.systemId = system;
     XrSession session;
@@ -275,6 +296,7 @@ int main(int argc, char** argv) {
             EXPECT(topology == D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP, "Topologie verändert (Bild %d)", submitted);
             EXPECT(buffer == ownBuffer, "Konstantenpuffer verändert (Bild %d)", submitted);
             if (submitted < loadingFrames) Sleep(loadingPause);
+            if (stopFile && submitted % 10 == 0 && GetFileAttributesA(stopFile) != INVALID_FILE_ATTRIBUTES) submitted = frames - 1;
             if (++submitted == frames) REQUIRE_XR(api.RequestExitSession(session));
         }
         std::fprintf(g_out, "Bilder: %d\n", submitted);
@@ -282,6 +304,8 @@ int main(int argc, char** argv) {
             std::fprintf(g_out, "Nachrichten:%s\nRohdaten:%s\nBefehle:%s\n", g_messages.c_str(), g_raw.c_str(), g_commands.c_str());
         }
     }
+    steering = false;
+    wheel.join();
     api.DestroySpace(space);
     EXPECT(XR_SUCCEEDED(api.DestroySession(session)), "xrDestroySession");
     EXPECT(XR_SUCCEEDED(xrDestroyInstance(instance)), "xrDestroyInstance");

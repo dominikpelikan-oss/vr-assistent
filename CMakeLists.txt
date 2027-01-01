@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(VrAssistent VERSION 0.6.0 LANGUAGES C CXX)
+project(VrAssistent VERSION 0.7.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,12 +21,14 @@ set(VRA_TEST_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/tests>")
 
 # --- Plattformunabhängiger Kern ---------------------------------------------------------------
 add_library(core STATIC
+    src/core/calibration.cpp
     src/core/config.cpp
     src/core/driver_hand.cpp
     src/core/grip.cpp
     src/core/hand.cpp
     src/core/hand_mesh.cpp
     src/core/holo_window.cpp
+    src/core/light.cpp
     src/core/pad.cpp
     src/core/telemetry.cpp
     src/core/wheel.cpp)
@@ -76,7 +78,9 @@ add_library(vrwin STATIC
     src/win/common.cpp
     src/win/hand_overlay.cpp
     src/win/hand_renderer.cpp
+    src/win/hint_image.cpp
     src/win/leap_source.cpp
+    src/win/lettering.cpp
     src/win/pad_image.cpp
     src/win/pad_input.cpp
     src/win/pad_overlay.cpp
@@ -86,7 +90,7 @@ target_link_libraries(vrwin PUBLIC core OpenXR::headers d3d11 shell32 ole32 user
 target_compile_definitions(vrwin PUBLIC UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS VRA_VERSION="${PROJECT_VERSION}")
 
 # --- OpenXR-Layer (wird von iRacing geladen) ---------------------------------------------------
-add_library(layer SHARED src/layer/layer.cpp ${CMAKE_CURRENT_BINARY_DIR}/glove.rc)
+add_library(layer SHARED src/layer/drive_report.cpp src/layer/layer.cpp ${CMAKE_CURRENT_BINARY_DIR}/glove.rc)
 target_link_libraries(layer PRIVATE vrwin)
 set_target_properties(layer PROPERTIES OUTPUT_NAME VrAssistentLayer PREFIX "")
 add_version_info(layer 2 "VR-Assistent OpenXR-Layer (Haende in iRacing)")
@@ -108,6 +112,7 @@ add_executable(app WIN32
     src/app/menu_session.cpp
     src/app/pad_keys.cpp
     src/app/scene_renderer.cpp
+    src/app/setup.cpp
     src/app/system.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/glove.rc
     res/app.rc)

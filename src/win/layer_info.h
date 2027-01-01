@@ -27,6 +27,17 @@ struct LayerTap {
 };
 constexpr uint32_t kLayerTaps = 8;
 
+// Messung für die Selbstkalibrierung (siehe core/calibration.h), etwa 20 je Sekunde.
+struct LayerSample {
+    double seconds;     // QueryPerformanceCounter
+    float steering;
+    float head[7];      // Quaternion x, y, z, w und Ort. Bei recentered: wohin alles gewandert ist.
+    uint32_t grip[2];   // links, rechts
+    float point[2][3];
+    int32_t recentered; // 1: keine Messung, das Spiel hat seine Mitte neu gesetzt
+};
+constexpr uint32_t kLayerSamples = 128;
+
 struct LayerStatus {
     uint32_t version;  // kLayerStatusVersion
     uint32_t processId;
@@ -36,8 +47,17 @@ struct LayerStatus {
     volatile int32_t car;        // siehe wheel.h, -1: Lenkrad unbekannt oder nicht im Auto
     volatile uint32_t tapCount;  // bisherige Drücke; Nummer n steht in taps[n % kLayerTaps]
     LayerTap taps[kLayerTaps];
-    volatile uint32_t padPressed;  // vom Programm: gedrückte Tasten, die es ersetzt, ein Bit je Taste
+    volatile int32_t driving;      // Spieler sitzt im Auto, auch in einem unbekannten
+    volatile float speed;          // m/s
+    volatile uint32_t sampleCount; // wie tapCount
+    LayerSample samples[kLayerSamples];
+
+    // Ab hier schreibt das Programm.
+    volatile uint32_t padPressed;  // gedrückte Tasten, die es ersetzt, ein Bit je Taste
+    volatile int32_t hint;         // Hint: Anleitung, die in der Brille stehen soll
+    volatile int32_t hintProgress; // Prozent
+    volatile uint32_t hintTick;    // GetTickCount, damit die Anleitung verschwindet, falls das Programm endet
 };
-constexpr uint32_t kLayerStatusVersion = 4;
+constexpr uint32_t kLayerStatusVersion = 5;
 
 }  // namespace vra

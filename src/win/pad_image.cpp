@@ -1,5 +1,7 @@
 #include "win/pad_image.h"
 
+#include "win/lettering.h"
+
 #include <cmath>
 
 namespace vra {
@@ -71,62 +73,6 @@ Color button(const PadKey& key, const Paint& p, bool pressed, float x, float y, 
     return mix(c, face, inside(top));
 }
 
-// Schrift über GDI, das gibt es in jedem Windows ohne weitere DLLs im Spiel. Liefert die Deckung je Pixel.
-class Lettering {
-public:
-    Lettering() {
-        BITMAPINFO info{};
-        info.bmiHeader = {sizeof(BITMAPINFOHEADER), kWidth, -kHeight, 1, 32, BI_RGB};
-        m_dc = CreateCompatibleDC(nullptr);
-        m_bitmap = CreateDIBSection(m_dc, &info, DIB_RGB_COLORS, reinterpret_cast<void**>(&m_pixels), nullptr, 0);
-        if (!m_bitmap) return;
-        m_oldBitmap = SelectObject(m_dc, m_bitmap);
-        SetTextColor(m_dc, RGB(255, 255, 255));
-        SetBkMode(m_dc, TRANSPARENT);
-    }
-    ~Lettering() {
-        if (m_bitmap) {
-            SelectObject(m_dc, m_oldBitmap);
-            DeleteObject(m_bitmap);
-        }
-        DeleteDC(m_dc);
-    }
-    Lettering(const Lettering&) = delete;
-    Lettering& operator=(const Lettering&) = delete;
-
-    // So groß, wie es in das Feld passt, höchstens largest Pixel hoch.
-    void write(const std::string& text, RECT area, int largest, UINT vertical) {
-        wchar_t wide[kPadLabelBytes + 1] = {};
-        const int count = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), wide, kPadLabelBytes);
-        if (!m_bitmap || count <= 0) return;
-        constexpr int kSmallest = 11;
-        for (int size = largest;; size -= 1) {
-            const HFONT font = CreateFontW(-size, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
-                                           CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-            const HGDIOBJ old = SelectObject(m_dc, font);
-            RECT needed{0, 0, area.right - area.left, 0};
-            DrawTextW(m_dc, wide, count, &needed, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
-            const bool fits = needed.right <= area.right - area.left && needed.bottom <= area.bottom - area.top;
-            if (fits || size <= kSmallest) {
-                RECT place = area;
-                if (vertical == DT_VCENTER) place.top += std::max(0L, (area.bottom - area.top - needed.bottom) / 2);
-                DrawTextW(m_dc, wide, count, &place, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
-            }
-            SelectObject(m_dc, old);
-            DeleteObject(font);
-            if (fits || size <= kSmallest) return;
-        }
-    }
-    float coverage(int x, int y) const { return m_bitmap ? static_cast<float>(m_pixels[y * kWidth + x] & 255) / 255 : 0; }
-    void finish() { GdiFlush(); }
-
-private:
-    HDC m_dc = nullptr;
-    HBITMAP m_bitmap = nullptr;
-    HGDIOBJ m_oldBitmap = nullptr;
-    uint32_t* m_pixels = nullptr;
-};
-
 uint32_t pack(Color c, float alpha) {
     const auto byte = [](float v) { return static_cast<uint32_t>(clampf(v, 0, 255) + 0.5f); };
     return byte(c.r * alpha) | byte(c.g * alpha) << 8 | byte(c.b * alpha) << 16 | byte(alpha * 255) << 24;
@@ -150,7 +96,7 @@ PadImage drawPad(const PadConfig& config) {
     image.normal.resize(static_cast<size_t>(kWidth) * kHeight);
 
     const auto keys = padKeys();
-    Lettering letters;
+    Lettering letters(kWidth, kHeight);
     for (int i = 0; i < kPadKeys; ++i) {
         RECT area = padKeyRect(i);
         InflateRect(&area, -static_cast<int>(3.3f * kScale), -static_cast<int>(2.7f * kScale));

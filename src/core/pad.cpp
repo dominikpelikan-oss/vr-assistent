@@ -172,17 +172,21 @@ PadPlacement fitPad(const PadPlacement& current, std::span<const PadTap> taps) {
         q = axisAngle(step, std::min(angle, 1.0f)) * q;
     }
 
-    PadPlacement out = current;
+    return padPlacement({q, tips - rotate(q, keys) - rotate(q, {0, 0, 1}) * kFingerDepth}, current);
+}
+
+PadPlacement padPlacement(const Pose& pose, const PadPlacement& like) {
+    PadPlacement out = like;
+    const Quat q = pose.q;
     const Vec3 z = rotate(q, {0, 0, 1});
     const float lean = std::asin(clampf(z.x, -1, 1)), tilt = std::atan2(z.y, z.z);
     const Quat turn = conjugate(axisAngle({1, 0, 0}, -tilt) * axisAngle({0, 1, 0}, lean)) * q;
     out.leanDeg = degrees(lean);
     out.tiltDeg = degrees(tilt);
     out.turnDeg = degrees(std::remainder(2 * std::atan2(turn.z, turn.w), 2 * kPi));
-    const Vec3 p = tips - rotate(q, keys) - z * kFingerDepth;
-    out.xMm = p.x / kMm;
-    out.yMm = p.y / kMm;
-    out.zMm = p.z / kMm;
+    out.xMm = pose.p.x / kMm;
+    out.yMm = pose.p.y / kMm;
+    out.zMm = pose.p.z / kMm;
     return out;
 }
 

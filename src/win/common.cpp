@@ -34,6 +34,13 @@ std::filesystem::path dataFolder() {
     return folder;
 }
 
+double clockSeconds() {
+    LARGE_INTEGER t, f;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    return static_cast<double>(t.QuadPart) / static_cast<double>(f.QuadPart);
+}
+
 void openLog(const wchar_t* name) {
     const std::lock_guard lock(g_logMutex);
     if (g_log) return;

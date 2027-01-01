@@ -26,6 +26,8 @@ bool runElevated(HWND owner, const wchar_t* argument);
 
 // Statusmeldung der Layer, falls sie in genau diesem Prozess läuft.
 std::optional<LayerStatus> readLayerStatus(DWORD processId);
+// Lässt die Layer eine Anleitung zeigen (siehe Hint). Muss alle paar Sekunden wiederholt werden.
+void sendHint(DWORD processId, int hint, int progress);
 
 bool autostartEnabled();
 void setAutostart(bool enabled);

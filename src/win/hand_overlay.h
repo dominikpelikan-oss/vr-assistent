@@ -4,9 +4,11 @@
 #include <optional>
 #include <vector>
 
+#include "core/calibration.h"
 #include "core/driver_hand.h"
 #include "core/hand_mesh.h"
 #include "core/holo_window.h"
+#include "core/light.h"
 #include "win/hand_renderer.h"
 #include "win/leap_source.h"
 #include "win/xr_api.h"
@@ -16,9 +18,11 @@ namespace vra {
 // Was die Layer über das Lenkrad im Spiel weiß.
 struct WheelInput {
     int car = -1;  // -1: kein bekanntes Lenkrad oder nicht im Auto, Hände erscheinen wie gemessen
+    bool driving = false;  // im Auto, egal in welchem
     float steering = 0;
     int gear = 0;
     XrSpace space = XR_NULL_HANDLE;  // Bezugsraum, in dem das Spiel sein Bild abgibt
+    SceneLight light;  // im Bezugssystem des Spiels
 };
 
 class HandOverlay {
@@ -42,6 +46,14 @@ public:
     XrSpace space() const { return m_local; }
     // Spitze des Zeigefingers, der am ehesten gerade nahe expected etwas drückt.
     std::optional<Vec3> pointingFinger(Vec3 expected) const;
+    // So werden Hände und Buttonbox im Spiel verschoben, damit echtes und virtuelles Lenkrad
+    // übereinanderliegen (siehe handCorrection).
+    const Pose& correction() const { return m_correction; }
+    // Für die Selbstkalibrierung: die Messung dieses Bildes, falls eine fällig ist, ohne Zeit und Lenkwinkel.
+    const std::optional<SteerSample>& sample() const { return m_sample; }
+    // Das Spiel hat in diesem Bild neu zentriert: neue Lage = Wert * alte Lage.
+    const std::optional<Pose>& recentered() const { return m_recentered; }
+    const Pose& head() const { return m_head; }  // im Spiel, zuletzt bekannt
 
     bool failed() const { return m_failed; }
     int visibleHands() const { return m_visibleHands; }  // nur die, die der Sensor gerade sieht
@@ -62,9 +74,11 @@ private:
     std::optional<LocatedWheel> locateWheel(XrTime displayTime, const Config& config, const WheelInput& input);
     // Zeichnet ein Fenster je Auge und hängt es als Ebene an.
     bool submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Swapchain (&images)[2],
-                const Vec3 (&eyes)[2], const HandConfig& style, float alpha, const WheelView* wheel,
+                const Vec3 (&eyes)[2], const HandConfig& style, float alpha, const WheelView* wheel, const SceneLight& light,
                 std::vector<XrCompositionLayerQuad>& layers);
     bool locate(XrTime displayTime, float predictionMs, Vec3 (&eyes)[2], Pose& headAtSample);
+    void watchHead(const Pose& head, float dt);
+    void takeSample(const HandFrame& frame, const Pose& head, float dt);
 
     const XrApi* m_api = nullptr;
     XrInstance m_instance = XR_NULL_HANDLE;
@@ -79,6 +93,12 @@ private:
     int m_loggedCar = -1;
     bool m_loggedSpace = false;
     XrTime m_lastTime = 0;
+    Pose m_correction, m_head;
+    bool m_headKnown = false, m_corrected = false;
+    std::optional<Pose> m_recentered;
+    std::optional<SteerSample> m_sample;
+    GripWatch m_grips[2];
+    float m_sinceSample = 0;
     bool m_failed = false;
     int m_visibleHands = 0;
 };

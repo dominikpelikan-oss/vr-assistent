@@ -166,11 +166,30 @@ std::optional<LayerStatus> readLayerStatus(DWORD processId) {
             result->car = status.car;
             result->tapCount = status.tapCount;
             std::memcpy(result->taps, status.taps, sizeof(status.taps));
+            result->driving = status.driving;
+            result->speed = status.speed;
+            result->sampleCount = status.sampleCount;
+            std::memcpy(result->samples, status.samples, sizeof(status.samples));
         }
         UnmapViewOfFile(view);
     }
     CloseHandle(mapping);
     return result;
+}
+
+void sendHint(DWORD processId, int hint, int progress) {
+    const HANDLE mapping = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, kLayerStatusMapping);
+    if (!mapping) return;
+    if (void* view = MapViewOfFile(mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(LayerStatus))) {
+        auto& status = *static_cast<LayerStatus*>(view);
+        if (status.version == kLayerStatusVersion && status.processId == processId) {
+            status.hintProgress = progress;
+            status.hintTick = GetTickCount();
+            status.hint = hint;
+        }
+        UnmapViewOfFile(view);
+    }
+    CloseHandle(mapping);
 }
 
 bool autostartEnabled() {

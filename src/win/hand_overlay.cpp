@@ -1,5 +1,7 @@
 #include "win/hand_overlay.h"
 
+#include "core/grip.h"
+
 namespace vra {
 
 bool HandOverlay::init(const XrApi& api, XrInstance instance, XrSession session, XrViewConfigurationType viewType,
@@ -103,6 +105,32 @@ std::optional<HandOverlay::LocatedWheel> HandOverlay::locateWheel(XrTime display
     return LocatedWheel{{input.car, game * wheelPose(placement, input.steering), placement.sizePercent * 0.01f, 0}, game * wheelPose(placement, 0)};
 }
 
+// Ein Kopf springt nicht. Tut er es doch, hat das Spiel oder die Laufzeit neu zentriert.
+void HandOverlay::watchHead(const Pose& head, float dt) {
+    if (m_headKnown && dt > 0 && dt < 0.05f) {
+        const Pose change = head * inverse(m_head);
+        const float turned = 2 * std::acos(clampf(std::fabs(change.q.w), 0, 1));
+        if (length(head.p - m_head.p) > 0.02f + 1.5f * dt || turned > radians(3 + 300 * dt)) m_recentered = change;
+    }
+    m_head = head;
+    m_headKnown = true;
+}
+
+void HandOverlay::takeSample(const HandFrame& frame, const Pose& head, float dt) {
+    SteerSample sample;
+    sample.head = head;
+    const Hand* hands[2] = {};
+    for (int i = 0; i < frame.count; ++i) hands[frame.hands[i].left ? 0 : 1] = &frame.hands[i];
+    for (int side = 0; side < 2; ++side) {
+        sample.hands[side].grip = m_grips[side].update(hands[side], dt);
+        if (hands[side]) sample.hands[side].point = handFrame(*hands[side]).p;
+    }
+    m_sinceSample += dt;
+    if (m_sinceSample < 0.045f || !(sample.hands[0].grip || sample.hands[1].grip)) return;
+    m_sinceSample = 0;
+    m_sample = sample;
+}
+
 std::optional<Vec3> HandOverlay::pointingFinger(Vec3 expected) const {
     std::optional<Vec3> best;
     float least = 1e9f;
@@ -123,7 +151,7 @@ std::optional<Vec3> HandOverlay::pointingFinger(Vec3 expected) const {
 
 bool HandOverlay::submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window,
                          Swapchain (&images)[2], const Vec3 (&eyes)[2], const HandConfig& style, float alpha,
-                         const WheelView* wheel, std::vector<XrCompositionLayerQuad>& layers) {
+                         const WheelView* wheel, const SceneLight& light, std::vector<XrCompositionLayerQuad>& layers) {
     const bool stereo = style.mode == HandMode::Stereo;
     const auto size = static_cast<uint32_t>(style.resolution);
     for (int eye = 0; eye < (stereo ? 2 : 1); ++eye) {
@@ -131,7 +159,7 @@ bool HandOverlay::submit(ID3D11DeviceContext* context, std::span<const Hand> han
         if ((image.width() != size || !image.valid()) && !image.create(*m_api, m_session, size, size)) return false;
         ID3D11Texture2D* target = image.acquire();
         if (!target ||
-            !m_renderer.render(context, hands, window, eyes[eye], style, alpha, target, image.format(), size, wheel) ||
+            !m_renderer.render(context, hands, window, eyes[eye], style, alpha, target, image.format(), size, wheel, light) ||
             !image.release()) {
             return false;
         }
@@ -151,6 +179,8 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
                          std::vector<XrCompositionLayerQuad>& layers, const WheelInput& input) {
     m_visibleHands = 0;
     for (Slot& slot : m_slots) slot.seen = false;
+    m_sample.reset();
+    m_recentered.reset();
     if (m_failed || m_local == XR_NULL_HANDLE) return;
     const float dt = m_lastTime ? clampf(static_cast<float>(displayTime - m_lastTime) * 1e-9f, 0, 0.1f) : 0;
     m_lastTime = displayTime;
@@ -165,23 +195,37 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
     const DriverHand::Options options{config.hands.enabled && config.hands.keepOnWheel && m_sensorReady, config.hands.shiftPaddles};
     const int shift = m_shifts.update(input.car >= 0, input.gear, dt);
     if (shift && hold) m_slots[shift > 0 ? 1 : 0].hand.pullPaddle();  // rechts hoch, links herunter
-    const HandFrame frame = config.hands.enabled ? leap.sample(config.hands.predictionMs) : HandFrame{};
-    if (!frame.count && m_slots[0].alpha <= 0 && m_slots[1].alpha <= 0 && !outline && !(hold && options.keep)) return;
+    // Im Auto wird auch bei ausgeblendeten Händen gemessen, für die Selbstkalibrierung.
+    const HandFrame frame = config.hands.enabled || input.driving ? leap.sample(config.hands.predictionMs) : HandFrame{};
+    m_visibleHands = frame.count;
+    m_headKnown &= input.driving;
+    if (!frame.count && m_slots[0].alpha <= 0 && m_slots[1].alpha <= 0 && !outline && !(hold && options.keep) && !input.driving) return;
 
     Vec3 eyes[2];
     Pose head;
     if (!locate(displayTime, config.hands.predictionMs, eyes, head)) return;
     if (config.hands.mode != HandMode::Stereo) eyes[0] = eyes[1] = lerp(eyes[0], eyes[1], 0.5f);
 
-    const Pose sensor = config.mount.type == MountType::Headset ? head * sensorPose(config.mount) : sensorPose(config.mount);
+    const Pose game = gamePose(displayTime, input.space), toGame = inverse(game);
+    if (input.driving) {
+        watchHead(toGame * head, dt);
+        takeSample(frame, m_head, dt);
+    }
+    const Pose wanted = handCorrection(config.wheel, input.car).value_or(Pose{});
+    m_correction = m_corrected ? blend(m_correction, wanted, 1 - std::exp(-dt / 0.15f)) : wanted;
+    m_corrected = true;
+    SceneLight light = input.light;
+    light.toSun = rotate(game.q, light.toSun);
+
+    const Pose mounted = config.mount.type == MountType::Headset ? head * sensorPose(config.mount) : game * sensorPose(config.mount);
+    const Pose sensor = game * m_correction * toGame * mounted;
     std::optional<Hand> measured[2];
-    for (int i = 0; i < frame.count; ++i) measured[frame.hands[i].left ? 0 : 1] = transformHand(sensor, frame.hands[i]);
+    for (int i = 0; i < frame.count && config.hands.enabled; ++i) measured[frame.hands[i].left ? 0 : 1] = transformHand(sensor, frame.hands[i]);
     bool shown[2];
     for (int side = 0; side < 2; ++side) {
         Slot& slot = m_slots[side];
         slot.seen = measured[side].has_value();
         shown[side] = slot.hand.update(side == 0, slot.seen ? &*measured[side] : nullptr, hold ? &*hold : nullptr, options, dt);
-        m_visibleHands += slot.seen;
     }
 
     const size_t before = layers.size();
@@ -196,7 +240,7 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
         WheelView visible = *wheel;
         visible.opacity = 0.6f;
         visible.color[1] = 0.8f;  // grün, das kommt im Cockpit sonst kaum vor
-        ok = submit(context, {}, window, m_outline, eyes, config.hands, 1, &visible, layers);
+        ok = submit(context, {}, window, m_outline, eyes, config.hands, 1, &visible, light, layers);
     }
     for (int side = 0; side < 2 && ok; ++side) {
         Slot& slot = m_slots[side];
@@ -208,7 +252,7 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
         }
         const Hand& hand = slot.hand.shown();
         slot.window.update(hand, eyes);
-        ok = submit(context, {&hand, 1}, slot.window, slot.images, eyes, config.hands, slot.alpha, wheel, layers);
+        ok = submit(context, {&hand, 1}, slot.window, slot.images, eyes, config.hands, slot.alpha, wheel, light, layers);
     }
     if (!ok) {
         logLine("Hände: Darstellung abgebrochen, bleibt für diese Sitzung aus");

@@ -28,6 +28,15 @@ CarState TelemetrySource::read() {
     return readCarState(m_memory, m_layout);
 }
 
+std::string TelemetrySource::describe() {
+    std::span<const uint8_t> memory;
+    {
+        const std::lock_guard lock(m_mutex);
+        memory = m_memory;  // bleibt bis zum Ende eingeblendet
+    }
+    return describeTelemetry(memory);
+}
+
 PitState TelemetrySource::readPit() {
     const std::lock_guard lock(m_mutex);
     return readPitState(m_memory, m_layout);

@@ -28,6 +28,8 @@ std::filesystem::path dataFolder();
 void openLog(const wchar_t* name);
 void logLine(const char* format, ...);
 
+double clockSeconds();  // QueryPerformanceCounter, in allen Prozessen dieselbe Uhr
+
 Config loadConfig();
 bool saveConfig(const Config& config);
 // Ändert sich bei jedem Schreiben der Datei; 0, wenn es noch keine gibt.

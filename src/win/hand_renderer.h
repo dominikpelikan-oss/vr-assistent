@@ -5,6 +5,7 @@
 
 #include "core/hand_mesh.h"
 #include "core/holo_window.h"
+#include "core/light.h"
 #include "core/wheel.h"
 #include "win/common.h"
 
@@ -29,7 +30,7 @@ public:
     // Verändert den Zustand des Kontexts; Aufrufer im fremden Prozess müssen ihn sichern.
     bool render(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Vec3 eye,
                 const HandConfig& style, float alpha, ID3D11Texture2D* target, DXGI_FORMAT format, uint32_t size,
-                const WheelView* wheel = nullptr);
+                const WheelView* wheel = nullptr, const SceneLight& light = {});
 
 private:
     bool createTextures();

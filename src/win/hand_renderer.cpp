@@ -21,6 +21,7 @@ struct Constants {
     float opacity;
     float eye[3];
     float brightness;
+    float toSun[4], sun[4], sky[4], ground[4];  // siehe SceneLight
 };
 static_assert(sizeof(Constants) % 16 == 0);
 
@@ -285,7 +286,7 @@ bool HandRenderer::ensureTargets(DXGI_FORMAT format, uint32_t size) {
 
 bool HandRenderer::render(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Vec3 eye,
                           const HandConfig& style, float alpha, ID3D11Texture2D* target, DXGI_FORMAT format,
-                          uint32_t size, const WheelView* wheel) {
+                          uint32_t size, const WheelView* wheel, const SceneLight& light) {
     if (!ensureTargets(format, size)) return false;
 
     const float clear[4] = {};
@@ -300,6 +301,11 @@ bool HandRenderer::render(ID3D11DeviceContext* context, std::span<const Hand> ha
         constants.eye[1] = eye.y;
         constants.eye[2] = eye.z;
         constants.brightness = style.brightness;
+        const auto fill = [](float (&to)[4], Vec3 v) { to[0] = v.x, to[1] = v.y, to[2] = v.z, to[3] = 0; };
+        fill(constants.toSun, light.toSun);
+        fill(constants.sun, light.sun);
+        fill(constants.sky, light.sky);
+        fill(constants.ground, light.ground);
 
         const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(size), static_cast<float>(size), 0, 1};
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

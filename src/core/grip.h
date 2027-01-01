@@ -14,6 +14,8 @@ namespace vra {
 // Handfestes Bezugssystem: Ursprung zwischen den Knöcheln, x = quer zur Hand, y = aus dem
 // Handrücken heraus, -z = zu den Fingern.
 Pose handFrame(const Hand& h);
+// Wie weit Mittel-, Ring- und kleiner Finger gebeugt sind (Radiant). Gestreckt etwa 0, Faust über 1.
+float handCurl(const Hand& h);
 
 class WheelGrip {
 public:

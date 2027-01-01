@@ -8,6 +8,7 @@
 #include "core/grip.h"
 #include "test_hands.h"
 #include "win/hand_renderer.h"
+#include "win/hint_image.h"
 #include "win/pad_image.h"
 
 using namespace vra;
@@ -148,6 +149,35 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    // Hände am Lenkrad bei verschiedenem Licht, sonst wie "spiel".
+    const auto saveLights = [&] {
+        struct Sky {
+            const char* name;
+            float altitude, relative;  // Grad; relative: Sonne gegenüber der Fahrtrichtung, rechts positiv
+            int skies;
+            float rain;
+        };
+        for (const Sky& sky : {Sky{"mittag", 55, 20, 0, 0}, Sky{"abend_links", 7, -60, 0, 0}, Sky{"abend_rechts", 7, 60, 0, 0},
+                               Sky{"regen", 40, 0, 3, 0.8f}, Sky{"daemmerung", -2, 0, 1, 0}, Sky{"nacht", -30, 0, 0, 0}}) {
+            WheelPlacement placement;
+            placement.xMm = placement.yMm = 0;
+            placement.zMm = -500;
+            const WheelView view{0, wheelPose(placement, 0), 1, 0};
+            Hand hands[2];
+            for (const bool left : {true, false}) hands[left ? 0 : 1] = transformHand(view.pose, handAtWheel(curled(-0.62f, -0.25f), left, 0, {}));
+            HoloWindow window;
+            window.pose.p = {0, 0, -0.5f};
+            window.halfSize = 0.2f;
+            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, &view,
+                                 sceneLight(radians(sky.altitude), radians(sky.relative), 0, sky.skies, sky.rain, true)) ||
+                !save(device.Get(), context.Get(), target.Get(), size, folder + "/licht_" + sky.name + ".bmp")) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (argc > 3 && std::string(argv[3]) == "licht") return saveLights() ? 0 : 3;
+    if (!saveLights()) return 3;
     for (const View& v : views) {
         HoloWindow window;
         const Hand hand = transformHand(v.pose, v.hand);
@@ -221,8 +251,7 @@ int main(int argc, char** argv) {
         }
     }
     // Nummernpad als Buttonbox: unbeschriftet und beschriftet mit drei gedrückten Tasten.
-    const auto savePad = [&](const PadConfig& config, uint32_t pressed, const char* name) {
-        const PadImage image = drawPad(config);
+    const auto saveImage = [&](const PadImage& image, uint32_t pressed, const char* name) {
         std::vector<uint32_t> pixels = image.normal;
         for (int key = 0; key < kPadKeys; ++key) {
             const RECT r = padKeyRect(key);
@@ -239,6 +268,9 @@ int main(int argc, char** argv) {
         std::fwrite(pixels.data(), 4, pixels.size(), f);
         std::fclose(f);
     };
+    const auto savePad = [&](const PadConfig& config, uint32_t pressed, const char* name) { saveImage(drawPad(config), pressed, name); };
+    saveImage(drawHint(Hint::Steer, 60), 0, "anleitung_lenken");
+    saveImage(drawHint(Hint::Outline, 0), 0, "anleitung_umriss");
     PadConfig pad;
     savePad(pad, 1u << 5, "buttonbox_leer");
     const std::pair<const char*, int> labels[kPadKeys] = {

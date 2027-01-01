@@ -14,6 +14,7 @@ cbuffer Constants : register(b0) {
     float opacity;
     float3 eye;
     float brightness;
+    float4 toSun, sun, sky, ground;
 };
 struct VsIn {
     float3 position : POSITION;
@@ -323,20 +324,21 @@ float4 psMain(VsOut i) : SV_Target {
     float shine = lerp(0.35, 1.0, max(leather, max(form.silicone, form.print * 0.6)));
     float fuzz = saturate(knit + suede) * (1 - form.silicone) * (1 - 0.7 * form.print);
 
-    // Licht: Himmel durch die Frontscheibe, Hauptlicht von schräg vorn oben, schwaches Gegenlicht
+    // Licht: Himmel durch die Frontscheibe, die Sonne, schwaches Gegenlicht
     float3 n = normalize(rest + c.slope - slope);
     n = normalize(n.x * i.axisX + n.y * i.axisY + n.z * i.axisZ);
     float3 v = normalize(eye - i.world);
-    float3 key = normalize(float3(-0.45, 0.85, -0.10)), fill = normalize(float3(0.75, 0.25, 0.60));
+    float3 key = toSun.xyz, fill = normalize(float3(0.75, 0.25, 0.60));
     float occlusion = saturate(i.glove.z) * saturate(1 + form.height * 0.35);
     float open = lerp(occlusion, 1, 0.25);
     float lightKey = lerp(saturate(dot(n, key)), saturate((dot(n, key) + 0.3) / 1.3), fuzz * 0.6) * lerp(occlusion, 1, 0.45);
     float lightFill = saturate((dot(n, fill) + 0.2) / 1.2);
-    float3 ambient = lerp(float3(0.24, 0.22, 0.21), float3(0.70, 0.76, 0.87), n.y * 0.5 + 0.5) * open;
-    float3 lit = color * (ambient + lightKey * float3(1.90, 1.81, 1.68) + lightFill * 0.30 * open);
+    float daylight = sky.g / 0.76, sunlight = sun.g / 1.81;  // gemessen an einem hellen Tag
+    float3 ambient = lerp(ground.rgb, sky.rgb, n.y * 0.5 + 0.5) * open;
+    float3 lit = color * (ambient + lightKey * sun.rgb + lightFill * 0.30 * daylight * open);
     float rim = pow(1 - saturate(dot(n, v)), 4);
-    lit += fuzz * rim * (color * 0.9 + 0.012) * (0.4 + lightKey) * open;                    // Flaum im Streiflicht
-    lit += shine * (glossy(n, v, key, rough) * 2.2 + glossy(n, v, fill, rough) * 0.5) * occlusion;
+    lit += fuzz * rim * (color * 0.9 + 0.012) * (0.4 * daylight + lightKey * sunlight) * open;                    // Flaum im Streiflicht
+    lit += shine * (glossy(n, v, key, rough) * 1.216 * sun.rgb + glossy(n, v, fill, rough) * 0.5 * daylight) * occlusion;
     lit += shine * (1 - rough) * (0.02 + 0.25 * pow(1 - saturate(dot(n, v)), 5)) * ambient * 0.5;  // Spiegelung der Umgebung
 
     // Der Ärmel löst sich in einem feinen Punktmuster auf. So verdeckt er auch dann nichts, wenn man

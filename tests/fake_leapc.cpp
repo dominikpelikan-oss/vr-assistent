@@ -36,14 +36,20 @@ Hand wheelHand(bool left, double seconds) {
 
 LeapVector mm(Vec3 v) { return {v.x * 1000, v.y * 1000, v.z * 1000}; }
 
+// LEAP_STEER: Fahrt zum Kalibrieren an einem Rig, das nicht zu den Einstellungen passt.
+bool g_steer = GetEnvironmentVariableA("LEAP_STEER", nullptr, 0) != 0;
+
 Packet makePacket(int64_t time) {
-    MountConfig mount;
+    const double seconds = static_cast<double>(time) * 1e-6;
+    MountConfig mount = g_steer ? test::rigMount() : MountConfig{};
     mount.type = g_mode == 1 ? MountType::Headset : MountType::Desk;
-    const Pose sensor = sensorPose(mount);
+    const Pose sensor = g_steer && g_mode == 1 ? test::lookingHead(seconds) * sensorPose(mount) : sensorPose(mount);
+    const Pose turned = realWheelPose(test::rigWheel()) * Pose{axisAngle({0, 0, 1}, test::steeringAt(seconds)), {}};
     const Pose toSensor{conjugate(sensor.q), rotate(conjugate(sensor.q), -sensor.p)};
     Packet p{};
     for (int i = 0; i < 2; ++i) {
-        const Hand h = transformHand(toSensor, wheelHand(i == 0, static_cast<double>(time) * 1e-6));
+        const Hand h = transformHand(toSensor, g_steer ? transformHand(turned, test::handAtWheel(test::curled(-0.62f, -0.25f), i == 0, 0, {0, 0, 0}))
+                                                       : wheelHand(i == 0, seconds));
         LeapHand& out = p.hands[i];
         out.id = 10 + i;
         out.type = i;

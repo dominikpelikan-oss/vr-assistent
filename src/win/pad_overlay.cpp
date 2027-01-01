@@ -21,7 +21,7 @@ bool PadOverlay::draw(ID3D11Device* device, ID3D11DeviceContext* context, const 
             const D3D11_SUBRESOURCE_DATA data{pixels.data(), image.width * 4, 0};
             return SUCCEEDED(device->CreateTexture2D(&desc, &data, texture.ReleaseAndGetAddressOf()));
         };
-        if (!create(image.normal, m_normal) || !create(image.pressed, m_pressed)) return false;
+        if (!create(image.normal, m_normal) || (!image.pressed.empty() && !create(image.pressed, m_pressed))) return false;
     }
     ID3D11Texture2D* target = m_swapchain.acquire();
     if (!target) return false;
@@ -37,14 +37,14 @@ bool PadOverlay::draw(ID3D11Device* device, ID3D11DeviceContext* context, const 
 }
 
 void PadOverlay::render(const XrApi& api, XrSession session, ID3D11Device* device, ID3D11DeviceContext* context, XrSpace space,
-                        const Pose& pose, float scale, const std::shared_ptr<const PadImage>& image, uint32_t pressedKeys,
+                        const Pose& pose, float width, float height, const std::shared_ptr<const PadImage>& image, uint32_t pressedKeys,
                         std::vector<XrCompositionLayerQuad>& layers) {
     if (m_failed || !image) return;
     const bool created = !m_swapchain.valid(), fresh = created || image != m_image;
     if (fresh || pressedKeys != m_keys) {
         if ((created && !m_swapchain.create(api, session, image->width, image->height)) ||
             !draw(device, context, *image, pressedKeys, fresh)) {
-            logLine("Buttonbox: Darstellung abgebrochen, bleibt für diese Sitzung aus");
+            logLine("Tafel im Cockpit: Darstellung abgebrochen, bleibt für diese Sitzung aus");
             m_failed = true;
             return;
         }
@@ -57,7 +57,7 @@ void PadOverlay::render(const XrApi& api, XrSession session, ID3D11Device* devic
     quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
     quad.subImage = m_swapchain.subImage();
     quad.pose = toXr(pose);
-    quad.size = {kPadWidth * 0.001f * scale, kPadHeight * 0.001f * scale};
+    quad.size = {width, height};
     layers.push_back(quad);
 }
 

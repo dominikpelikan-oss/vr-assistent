@@ -7,7 +7,7 @@ Brille, Übergabe an die Simulation, Hände im Rennen, Rückkehr ins Menü, Laye
 ACHTUNG: Verändert Registry und Programmordner (OpenXR-Laufzeit, LeapC.dll). Nur auf
 Wegwerf-Systemen ausführen (CI oder eigenes Wine-Präfix).
 
-    python tests/e2e.py <Build-Ordner> <Ausgabe-Ordner>
+    python tests/e2e.py <Build-Ordner> <Ausgabe-Ordner> [Abschnitt ...]
 """
 import os
 import re
@@ -29,6 +29,11 @@ leap_dll = program_files / "Ultraleap/LeapSDK/lib/x64/LeapC.dll"
 installed = program_files / "VR-Assistent"
 OPENXR = r"HKLM\SOFTWARE\Khronos\OpenXR\1"
 failures = []
+chosen = set(sys.argv[3:])  # leer: alle Abschnitte
+
+
+def wanted(part):
+    return not chosen or part in chosen
 
 
 def win(path):
@@ -48,6 +53,10 @@ def run(exe, *args, timeout=60, **env):
 def stop(process, exe):
     subprocess.run([*([wine] if wine else []), "taskkill", "/f", "/im", exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     process.wait(15)
+
+
+def configure(text):
+    (app_data / "config.ini").write_text(text)
 
 
 def reg(*args):
@@ -78,7 +87,7 @@ def simulate(name, exe=tests / "iRacingSim64DX11.exe", frames=90, shots="", **en
     """Startet die iRacing-Attrappe und liefert (Exitcode, Ausgabe, Bilder, Bilder mit Händen, Verstöße)."""
     result = out / f"{name}.txt"
     result.unlink(missing_ok=True)
-    code = run(exe, frames, win(result), MOCK_NAME=name, MOCK_SHOTS=shots, **env)
+    code = run(exe, frames, win(result), timeout=150, MOCK_NAME=name, MOCK_SHOTS=shots, **env)
     log = read(out / f"{name}_laufzeit.log")
     end = re.search(r"ENDE: (\d+) Bilder, davon (\d+) mit Haenden, (\d+) Verstoesse", log)
     for line in [*read(result).splitlines(), *log.splitlines()]:
@@ -137,8 +146,8 @@ shutil.rmtree(app_data, ignore_errors=True)
 # das Aussehen in voller Auflösung zeigt hand_preview.
 app_data.mkdir(parents=True)
 # Sensor fest am Rig, dann liegen die Hände dort, wo die Grundeinstellung das Lenkrad vermutet.
-config = "sensor_position = 1\nhands_resolution = 256\nwheel_bmwm4gt3_enabled = 1\nwheel_dallarap217_enabled = 1\n"
-(app_data / "config.ini").write_text(config)
+base = "hands_resolution = 256\nwheel_bmwm4gt3_enabled = 1\nwheel_dallarap217_enabled = 1\n"
+config = base + "sensor_position = 1\n"
 leap_dll.parent.mkdir(parents=True, exist_ok=True)
 shutil.copy(tests / "LeapC.dll", leap_dll)
 reg("add", OPENXR, "/v", "ActiveRuntime", "/t", "REG_SZ", "/d", win(tests / "mock_runtime.json"), "/f")
@@ -147,49 +156,57 @@ print("Layer einrichten")
 check(run(build / "bin" / "VR-Assistent.exe", "--install-layer") == 0, "Einrichtung meldet Erfolg")
 check((installed / "VrAssistentLayer.dll").exists() and (installed / "VrAssistentLayer.json").exists(), "Dateien liegen im Programmordner")
 
-print("Rennen mit Händen")
-# Die Hände erscheinen erst, wenn Modell und Shader im Hintergrund fertig sind, daher die Ladezeit.
-code, text, frames, hands, bad = simulate("rennen", shots="80", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3")
-check(code == 0 and text.endswith("OK"), f"iRacing-Attrappe läuft fehlerfrei, Direct3D-Zustand unverändert ({text!r})")
-check(hands > 30, f"Hände in {hands} von {frames} Bildern")
-check(bad == 0, f"{bad} Regelverstöße gegen OpenXR")
-check("Lenkrad: BMW M4 GT3" in read(app_data / "layer.log"), "Auto wird an der Telemetrie erkannt")
-check(green_share(out / "rennen_80.bmp") < 0.0001, "Das Lenkrad selbst bleibt unsichtbar")
+if wanted("rennen"):
+    print("Rennen mit Händen")
+    configure(config)
+    # Die Hände erscheinen erst, wenn Modell und Shader im Hintergrund fertig sind, daher die Ladezeit.
+    code, text, frames, hands, bad = simulate("rennen", shots="80", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3")
+    check(code == 0 and text.endswith("OK"), f"iRacing-Attrappe läuft fehlerfrei, Direct3D-Zustand unverändert ({text!r})")
+    check(hands > 30, f"Hände in {hands} von {frames} Bildern")
+    check(bad == 0, f"{bad} Regelverstöße gegen OpenXR")
+    check("Lenkrad: BMW M4 GT3" in read(app_data / "layer.log"), "Auto wird an der Telemetrie erkannt")
+    check(green_share(out / "rennen_80.bmp") < 0.0001, "Das Lenkrad selbst bleibt unsichtbar")
 
-print("Sensor verliert die Hände, dann wird geschaltet")
-# Ab Bild 45 sieht der Sensor nichts mehr, ab Bild 80 geht es mit jedem Bild einen Gang hoch.
-code, text, frames, hands, bad = simulate("verloren", frames=110, shots="40,74,78,98", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3",
-                                          SIM_LOSE="45", SIM_SHIFT="80", MOCK_STILL="1")
-seen, parked, later, shifted = (out / f"verloren_{n}.bmp" for n in (40, 74, 78, 98))
-before, after = hand_share(seen), hand_share(parked)
-check(after > 0.5 * before > 0.005, f"Hände bleiben zu sehen ({before:.1%} des Bildes gemessen, {after:.1%} ohne Sensor)")
-still = [difference(parked, later, side) for side in (0, 1)]
-check(max(still) < 0.0001, f"und halten still (links {still[0]:.3%}, rechts {still[1]:.3%} verändert)")
-moved = [difference(later, shifted, side) for side in (0, 1)]
-check(moved[0] < 0.0001 and moved[1] > 0.001, f"Hochschalten bewegt nur die rechte Hand (links {moved[0]:.3%}, rechts {moved[1]:.3%} verändert)")
-check(code == 0 and bad == 0, "auch damit keine Fehler")
+if wanted("verloren"):
+    print("Sensor verliert die Hände, dann wird geschaltet")
+    configure(config)
+    # Ab Bild 45 sieht der Sensor nichts mehr, ab Bild 80 geht es mit jedem Bild einen Gang hoch.
+    code, text, frames, hands, bad = simulate("verloren", frames=110, shots="40,74,78,98", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3",
+                                              SIM_LOSE="45", SIM_SHIFT="80", MOCK_STILL="1")
+    seen, parked, later, shifted = (out / f"verloren_{n}.bmp" for n in (40, 74, 78, 98))
+    before, after = hand_share(seen), hand_share(parked)
+    check(after > 0.5 * before > 0.005, f"Hände bleiben zu sehen ({before:.1%} des Bildes gemessen, {after:.1%} ohne Sensor)")
+    still = [difference(parked, later, side) for side in (0, 1)]
+    check(max(still) < 0.0001, f"und halten still (links {still[0]:.3%}, rechts {still[1]:.3%} verändert)")
+    moved = [difference(later, shifted, side) for side in (0, 1)]
+    check(moved[0] < 0.0001 and moved[1] > 0.001, f"Hochschalten bewegt nur die rechte Hand (links {moved[0]:.3%}, rechts {moved[1]:.3%} verändert)")
+    check(code == 0 and bad == 0, "auch damit keine Fehler")
 
-print("Lenkrad ausrichten")
-(app_data / "config.ini").write_text(config + "wheel_outline = 1\n")
-code, text, frames, hands, bad = simulate("umriss", shots="80", SIM_LOADING_MS="3000", SIM_CAR="dallarap217")
-check("Lenkrad: Dallara P217" in read(app_data / "layer.log"), "Anderes Auto, anderes Lenkrad")
-check(green_share(out / "umriss_80.bmp") > 0.005, f"Umriss ist zu sehen ({green_share(out / 'umriss_80.bmp'):.2%} des Bildes)")
-check(code == 0 and bad == 0, "auch damit keine Fehler")
-print("Nummernpad als Buttonbox")
-# Rote Tasten, grün ist die 5. Die Attrappe hält sie in den Bildern 80 bis 99 gedrückt.
-(app_data / "config.ini").write_text(config + "pad_enabled = 1\npad_size_percent = 200\npad_5_color = 2\npad_5_label = Pit Limiter\n" +
-                                     "".join(f"pad_{key}_color = 1\n" for key in (1, 2, 3, 4, 6, 7, 8, 9)))
-code, text, frames, hands, bad = simulate("buttonbox", frames=110, shots="70,90", SIM_LOADING_MS="3000", SIM_KEY="101")
-shots = [out / "buttonbox_70.bmp", out / "buttonbox_90.bmp"]
-red = pixel_share(shots[1], lambda r, g, b: r > 110 and g < 60 and b < 60)
-check(red > 0.002, f"Tasten sind im Cockpit zu sehen ({red:.2%} des Bildes)")
-loose, held = (pixel_share(shot, lambda r, g, b: g > 150 and r < 110 and b < 140) for shot in shots)
-check(loose < 0.00002 and held > 0.0002, f"Gedrückte Taste leuchtet ({loose:.3%} des Bildes vorher, {held:.3%} gedrückt)")
-check(code == 0 and bad == 0, "auch damit keine Fehler")
+if wanted("umriss"):
+    print("Lenkrad ausrichten")
+    configure(config + "wheel_outline = 1\n")
+    code, text, frames, hands, bad = simulate("umriss", shots="80", SIM_LOADING_MS="3000", SIM_CAR="dallarap217")
+    check("Lenkrad: Dallara P217" in read(app_data / "layer.log"), "Anderes Auto, anderes Lenkrad")
+    check(green_share(out / "umriss_80.bmp") > 0.005, f"Umriss ist zu sehen ({green_share(out / 'umriss_80.bmp'):.2%} des Bildes)")
+    check(code == 0 and bad == 0, "auch damit keine Fehler")
 
-print("Getauschte und neue Funktionen")
-# 4 und 5 getauscht, auf 8 die Werkstaste F3, auf 1 ein Boxenbefehl, 2 wie aufgedruckt.
-(app_data / "config.ini").write_text(config + """pad_enabled = 1
+if wanted("buttonbox"):
+    print("Nummernpad als Buttonbox")
+    # Rote Tasten, grün ist die 5. Die Attrappe hält sie in den Bildern 80 bis 99 gedrückt.
+    configure(config + "pad_enabled = 1\npad_size_percent = 200\npad_5_color = 2\npad_5_label = Pit Limiter\n" +
+                                         "".join(f"pad_{key}_color = 1\n" for key in (1, 2, 3, 4, 6, 7, 8, 9)))
+    code, text, frames, hands, bad = simulate("buttonbox", frames=110, shots="70,90", SIM_LOADING_MS="3000", SIM_KEY="101")
+    shots = [out / "buttonbox_70.bmp", out / "buttonbox_90.bmp"]
+    red = pixel_share(shots[1], lambda r, g, b: r > 110 and g < 60 and b < 60)
+    check(red > 0.002, f"Tasten sind im Cockpit zu sehen ({red:.2%} des Bildes)")
+    loose, held = (pixel_share(shot, lambda r, g, b: g > 150 and r < 110 and b < 140) for shot in shots)
+    check(loose < 0.00002 and held > 0.0002, f"Gedrückte Taste leuchtet ({loose:.3%} des Bildes vorher, {held:.3%} gedrückt)")
+    check(code == 0 and bad == 0, "auch damit keine Fehler")
+
+if wanted("tausch"):
+    print("Getauschte und neue Funktionen")
+    # 4 und 5 getauscht, auf 8 die Werkstaste F3, auf 1 ein Boxenbefehl, 2 wie aufgedruckt.
+    configure(config + """pad_enabled = 1
 pad_size_percent = 200
 pad_4_label = ABS
 pad_4_signal = 101
@@ -202,69 +219,125 @@ pad_1_label = Reifen links
 pad_1_command = 5
 pad_2_label = Licht
 """)
-app = start(build / "bin" / "VR-Assistent.exe", "--tray", MOCK_NAME="tausch_app")
-check(wait_for(lambda: "gestartet" in read(app_data / "app.log"), 20), "Programm läuft im Infobereich")
-code, text, frames, hands, bad = simulate("tausch", frames=150, shots="50,64", SIM_LOADING_MS="4000", SIM_CAR="bmwm4gt3",
-                                          SIM_KEYS="101,100,104,97,98")
-received = dict(line.split(":", 1) for line in text.splitlines() if ":" in line)
-print("          gedrückt: 5 4 8 1 2, angekommen:", received)
-wanted = "100 100- 101 101- 114 114- 98 98-"
-check(received.get("Nachrichten", "").split() == wanted.split(), "iRacing bekommt die Tasten der getauschten Funktionen")
-if not wine:  # Wine reicht Rohdaten weiter, bevor ein Programm die Taste ersetzen kann
-    check(received.get("Rohdaten", "").split() == wanted.split(), "auch in den Rohdaten der Tastatur")
-check(received.get("Befehle", "").split() == ["9/3/0", "9/5/0"], "Boxenbefehl wählt die linken Reifen an")
-loose, held = (pixel_share(out / f"tausch_{n}.bmp", lambda r, g, b: g > 150 and r < 110 and b < 140) for n in (50, 64))
-check(loose < 0.00002 and held > 0.0002, f"die wirklich gedrückte Taste leuchtet ({loose:.3%} des Bildes vorher, {held:.3%} gedrückt)")
-check(code == 0 and bad == 0, "auch damit keine Fehler")
-stop(app, "VR-Assistent.exe")
+    app = start(build / "bin" / "VR-Assistent.exe", "--tray", MOCK_NAME="tausch_app")
+    check(wait_for(lambda: "gestartet" in read(app_data / "app.log"), 20), "Programm läuft im Infobereich")
+    code, text, frames, hands, bad = simulate("tausch", frames=150, shots="50,64", SIM_LOADING_MS="4000", SIM_CAR="bmwm4gt3",
+                                              SIM_KEYS="101,100,104,97,98")
+    received = dict(line.split(":", 1) for line in text.splitlines() if ":" in line)
+    print("          gedrückt: 5 4 8 1 2, angekommen:", received)
+    expected = "100 100- 101 101- 114 114- 98 98-"
+    check(received.get("Nachrichten", "").split() == expected.split(), "iRacing bekommt die Tasten der getauschten Funktionen")
+    if not wine:  # Wine reicht Rohdaten weiter, bevor ein Programm die Taste ersetzen kann
+        check(received.get("Rohdaten", "").split() == expected.split(), "auch in den Rohdaten der Tastatur")
+    check(received.get("Befehle", "").split() == ["9/3/0", "9/5/0"], "Boxenbefehl wählt die linken Reifen an")
+    loose, held = (pixel_share(out / f"tausch_{n}.bmp", lambda r, g, b: g > 150 and r < 110 and b < 140) for n in (50, 64))
+    check(loose < 0.00002 and held > 0.0002, f"die wirklich gedrückte Taste leuchtet ({loose:.3%} des Bildes vorher, {held:.3%} gedrückt)")
+    check(code == 0 and bad == 0, "auch damit keine Fehler")
+    stop(app, "VR-Assistent.exe")
 
-(app_data / "config.ini").write_text(config.replace("sensor_position = 1", "sensor_position = 0"))
+if wanted("abgelehnt"):
+    print("Laufzeit lehnt die Hand-Ebenen ab")
+    configure(base)
+    code, text, frames, hands, bad = simulate("abgelehnt", SIM_LOADING_MS="3000", MOCK_REJECT="1")
+    check("mit Händen abgelehnt" in read(app_data / "layer.log"), "Laufzeit hat die Hände wirklich abgelehnt")
+    check(code == 0 and frames >= 90 and bad == 0, "Spiel läuft ohne Hände normal weiter")
 
-print("Laufzeit lehnt die Hand-Ebenen ab")
-code, text, frames, hands, bad = simulate("abgelehnt", SIM_LOADING_MS="3000", MOCK_REJECT="1")
-check("mit Händen abgelehnt" in read(app_data / "layer.log"), "Laufzeit hat die Hände wirklich abgelehnt")
-check(code == 0 and frames >= 90 and bad == 0, "Spiel läuft ohne Hände normal weiter")
+if wanted("grafik"):
+    print("Spiel ohne Direct3D 11")
+    configure(base)
+    code, text, frames, hands, bad = simulate("grafik", frames=30, SIM_OTHER_GRAPHICS="1")
+    check(code == 0 and frames >= 30 and hands == 0 and bad == 0, f"läuft ungestört ohne Hände ({text!r})")
 
-print("Fremdes OpenXR-Programm")
-other = tests / "AnderesSpiel.exe"
-shutil.copy(tests / "iRacingSim64DX11.exe", other)
-code, text, frames, hands, bad = simulate("fremd", exe=other, frames=30)
-check(code == 0 and hands == 0 and bad == 0, "Layer bleibt dort untätig")
+if wanted("kalibrieren"):
+    print("Selbstkalibrierung")
+    # Lenkrad und Sensor stehen woanders als eingestellt (rigWheel und rigMount in test_hands.h).
+    # Hände aus: Gemessen wird trotzdem, und ohne Grafikkarte liefe es sonst mit 4 Bildern je Sekunde.
+    configure("hands_enabled = 0\nhands_mode = 1\nhands_resolution = 256\npad_enabled = 1\n")
+    for name in ("halt", "zentriert"):
+        (out / name).unlink(missing_ok=True)
 
-print("Ohne Ultraleap-Software")
-leap_dll.unlink()
-code, text, frames, hands, bad = simulate("ohne_sensor", frames=30)
-check(code == 0 and hands == 0 and bad == 0, "Spiel läuft ohne Hände")
-shutil.copy(tests / "LeapC.dll", leap_dll)
+    def setting(name):
+        found = re.search(rf"^{name} = (-?[\d.]+)", read(app_data / "config.ini"), re.M)
+        return float(found.group(1)) if found else 0.0
 
-print("Menü in der Brille und Übergabe an das Rennen")
-app_log = app_data / "app.log"
-ui = start(tests / "iRacingUI.exe")
-app = start(build / "bin" / "VR-Assistent.exe", MOCK_NAME="menue", MOCK_SHOTS="90")
-check(wait_for(lambda: "Brille übernommen" in read(app_log), 30), "Menü erscheint automatisch, sobald iRacing offen ist")
-check(wait_for(lambda: (out / "menue_90.bmp").exists(), 30), "Bilder kommen in der Brille an")
-if not wine:  # Wine kann keine Fenster aufnehmen
-    # Farben aus fake_ui.cpp
-    share = color_share(out / "menue_90.bmp", 230, 60, 40)
-    check(share > 0.003, f"iRacing-Fenster ist auf der Leinwand zu sehen (rote Schaltfläche: {share:.3%} des Bildes)")
-    print("          Windows meldet:", read(out / "zeiger.txt").strip())
-    share = color_share(out / "menue_90.bmp", 0, 255, 0)
-    check(share > 0.0001, f"Mauszeiger ist auf der Leinwand zu sehen (grüner Zeiger: {share:.3%} des Bildes)")
-begin = time.time()
-sim = start(tests / "iRacingSim64DX11.exe", 200, win(out / "uebergabe.txt"), MOCK_NAME="uebergabe")
-check(wait_for(lambda: "Brille freigegeben" in read(app_log), 10), "Brille wird beim Start der Simulation freigegeben")
-print(f"          nach {time.time() - begin:.1f} s")
-# Ohne Grafikkarte zeichnet der Prozessor die Hände langsamer, als die Attrappe Bilder abgibt. Der
-# Rückstand wird beim Beenden aufgeholt (ohne Hände endet sie sofort), daher die lange Frist.
-check(sim.wait(180) == 0, "Rennen läuft daneben fehlerfrei")
-check(wait_for(lambda: read(app_log).count("Brille übernommen") >= 2, 15), "Nach dem Rennen kommt das Menü zurück")
-log = read(out / "menue_laufzeit.log")
-sessions = [tuple(map(int, m)) for m in re.findall(r"ENDE: (\d+) Bilder, davon (\d+) mit Haenden, (\d+) Verstoesse", log)]
-check(len(sessions) >= 1 and sessions[0][0] >= 90 and "VERSTOSS" not in log and all(s[2] == 0 for s in sessions),
-      f"keine Regelverstöße gegen OpenXR im Menü (abgeschlossene Sitzungen: {sessions})")
-print(*("          " + l for l in log.splitlines() if "VERSTOSS" in l), sep="\n")
-stop(app, "VR-Assistent.exe")
-stop(ui, "iRacingUI.exe")
+    def off(**wanted_values):
+        return max(abs(setting(name) - value) for name, value in wanted_values.items())
+
+    app = start(build / "bin" / "VR-Assistent.exe", "--tray", MOCK_NAME="kalibrieren_app")
+    sim = start(tests / "iRacingSim64DX11.exe", 100000, win(out / "kalibrieren.txt"), MOCK_NAME="kalibrieren", SIM_CAR="bmwm4gt3",
+                MOCK_SHOTS=",".join(str(n) for n in range(100, 2000, 300)), SIM_STEER="1", SIM_STOP=win(out / "halt"), LEAP_STEER="1", MOCK_LOOK="1",
+                MOCK_RECENTER=win(out / "zentriert"))
+    begin = time.time()
+    check(wait_for(lambda: setting("real_wheel_known") == 1, 90), "beginnt im stehenden Auto von selbst und gelingt")
+    print(f"          nach {time.time() - begin:.0f} s")
+    position = off(real_wheel_x_mm=25, real_wheel_y_mm=-310, real_wheel_z_mm=-470)
+    angle = off(real_wheel_tilt_deg=28, real_wheel_yaw_deg=-4)
+    check(position < 20 and angle < 3, f"findet das Lenkrad (höchstens {position:.0f} mm und {angle:.1f}° daneben)")
+    angle = off(sensor_tilt_down_deg=9, sensor_yaw_deg=-4, sensor_roll_deg=3)
+    check(angle < 3, f"und den Sitz des Sensors (höchstens {angle:.1f}° daneben)")
+    check(setting("wheel_bmwm4gt3_enabled") == 1 and setting("wheel_outline") == 1, "zeigt danach den Umriss zum Prüfen")
+    time.sleep(3)
+    before = setting("real_wheel_x_mm")
+    (out / "zentriert").write_text("")  # verschiebt alles um 8 cm und dreht es um 0,15 Radiant
+    shifted = 25 * 0.989 + -470 * 0.149 - 80
+    check(wait_for(lambda: abs(setting("real_wheel_x_mm") - shifted) < 25, 20), f"folgt neuem Zentrieren ({before:.0f} -> {setting('real_wheel_x_mm'):.0f}, soll {shifted:.0f} mm)")
+    (out / "halt").write_text("")
+    check(sim.wait(60) == 0, "Rennen läuft daneben fehlerfrei")
+    stop(app, "VR-Assistent.exe")
+    shots = sorted(out.glob("kalibrieren_[0-9]*.bmp"), key=lambda path: int(path.stem.split("_")[1]))
+    panel = max((pixel_share(shot, lambda r, g, b: abs(r - 70) < 14 and abs(g - 150) < 14 and b > 235) for shot in shots), default=0)
+    check(panel > 0.0005, f"Anleitung ist in der Brille zu sehen ({panel:.2%} des Bildes)")
+    report = read(app_data / "testfahrt.txt")
+    check("Laufzeit: Pimax OpenXR (Test)" in report and "SolarAltitude | Typ 4" in report and "neu zentriert" in report and "UserName" not in report,
+          "Protokoll der Fahrt ist vollständig und ohne Namen")
+    check("VERSTOSS" not in read(out / "kalibrieren_laufzeit.log"), "keine Regelverstöße gegen OpenXR")
+
+if wanted("fremd"):
+    print("Fremdes OpenXR-Programm")
+    configure(base)
+    other = tests / "AnderesSpiel.exe"
+    shutil.copy(tests / "iRacingSim64DX11.exe", other)
+    code, text, frames, hands, bad = simulate("fremd", exe=other, frames=30)
+    check(code == 0 and hands == 0 and bad == 0, "Layer bleibt dort untätig")
+
+if wanted("ohne_sensor"):
+    print("Ohne Ultraleap-Software")
+    configure(base)
+    leap_dll.unlink()
+    code, text, frames, hands, bad = simulate("ohne_sensor", frames=30)
+    check(code == 0 and hands == 0 and bad == 0, "Spiel läuft ohne Hände")
+    shutil.copy(tests / "LeapC.dll", leap_dll)
+
+if wanted("menue"):
+    print("Menü in der Brille und Übergabe an das Rennen")
+    configure(base)
+    app_log = app_data / "app.log"
+    ui = start(tests / "iRacingUI.exe")
+    app = start(build / "bin" / "VR-Assistent.exe", MOCK_NAME="menue", MOCK_SHOTS="90")
+    check(wait_for(lambda: "Brille übernommen" in read(app_log), 30), "Menü erscheint automatisch, sobald iRacing offen ist")
+    check(wait_for(lambda: (out / "menue_90.bmp").exists(), 30), "Bilder kommen in der Brille an")
+    if not wine:  # Wine kann keine Fenster aufnehmen
+        # Farben aus fake_ui.cpp
+        share = color_share(out / "menue_90.bmp", 230, 60, 40)
+        check(share > 0.003, f"iRacing-Fenster ist auf der Leinwand zu sehen (rote Schaltfläche: {share:.3%} des Bildes)")
+        print("          Windows meldet:", read(out / "zeiger.txt").strip())
+        share = color_share(out / "menue_90.bmp", 0, 255, 0)
+        check(share > 0.0001, f"Mauszeiger ist auf der Leinwand zu sehen (grüner Zeiger: {share:.3%} des Bildes)")
+    begin = time.time()
+    sim = start(tests / "iRacingSim64DX11.exe", 200, win(out / "uebergabe.txt"), MOCK_NAME="uebergabe")
+    check(wait_for(lambda: "Brille freigegeben" in read(app_log), 10), "Brille wird beim Start der Simulation freigegeben")
+    print(f"          nach {time.time() - begin:.1f} s")
+    # Ohne Grafikkarte zeichnet der Prozessor die Hände langsamer, als die Attrappe Bilder abgibt. Der
+    # Rückstand wird beim Beenden aufgeholt (ohne Hände endet sie sofort), daher die lange Frist.
+    check(sim.wait(180) == 0, "Rennen läuft daneben fehlerfrei")
+    check(wait_for(lambda: read(app_log).count("Brille übernommen") >= 2, 15), "Nach dem Rennen kommt das Menü zurück")
+    log = read(out / "menue_laufzeit.log")
+    sessions = [tuple(map(int, m)) for m in re.findall(r"ENDE: (\d+) Bilder, davon (\d+) mit Haenden, (\d+) Verstoesse", log)]
+    check(len(sessions) >= 1 and sessions[0][0] >= 90 and "VERSTOSS" not in log and all(s[2] == 0 for s in sessions),
+          f"keine Regelverstöße gegen OpenXR im Menü (abgeschlossene Sitzungen: {sessions})")
+    print(*("          " + l for l in log.splitlines() if "VERSTOSS" in l), sep="\n")
+    stop(app, "VR-Assistent.exe")
+    stop(ui, "iRacingUI.exe")
 
 print("Layer entfernen")
 check(run(build / "bin" / "VR-Assistent.exe", "--uninstall-layer") == 0, "Entfernen meldet Erfolg")
@@ -274,7 +347,7 @@ check(code == 0 and hands == 0, "Spiel läuft danach ohne Layer")
 
 leap_dll.unlink(missing_ok=True)
 reg("delete", OPENXR, "/v", "ActiveRuntime", "/f")
-for name in ("app.log", "layer.log"):
+for name in ("app.log", "layer.log", "testfahrt.txt", "kalibrierung.txt", "config.ini"):
     if (app_data / name).exists():
         shutil.copy(app_data / name, out / name)
 print("\nALLES BESTANDEN" if not failures else f"\n{len(failures)} FEHLGESCHLAGEN")

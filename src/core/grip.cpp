@@ -153,6 +153,8 @@ Pose handFrame(const Hand& h) {
     return {fromAxes(x, y, cross(x, y)), knuckles};
 }
 
+float handCurl(const Hand& h) { return (curl(h, 2) + curl(h, 3) + curl(h, 4)) / 3; }
+
 Hand WheelGrip::apply(const Hand& measured, const WheelShape& shape, const Pose& wheel, float scale, float dt) {
     const Hand local = transformHand(inverse(wheel), measured);
     const Pose now = handFrame(local);
@@ -164,7 +166,7 @@ Hand WheelGrip::apply(const Hand& measured, const WheelShape& shape, const Pose&
     Vec3 tangent = grip.tangent;
     if (dot(tangent, across) < 0) tangent = -tangent;
     const float tilt = angleBetween(across, tangent);
-    const float bend = (curl(local, 2) + curl(local, 3) + curl(local, 4)) / 3;
+    const float bend = handCurl(local);
 
     const bool before = m_holding;
     m_near = grip.distance < kReach && tilt < kMaxTilt;

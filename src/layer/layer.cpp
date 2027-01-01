@@ -16,7 +16,9 @@
 #include <string>
 #include <unordered_map>
 
+#include "layer/drive_report.h"
 #include "win/hand_overlay.h"
+#include "win/hint_image.h"
 #include "win/layer_info.h"
 #include "win/pad_input.h"
 #include "win/pad_overlay.h"
@@ -29,6 +31,7 @@ struct Instance {
     XrInstance handle = XR_NULL_HANDLE;
     bool active = false;  // nur in iRacing
     XrApi next;
+    std::string description;  // für das Protokoll der Fahrt
 };
 
 LayerStatus* g_status = nullptr;
@@ -54,8 +57,8 @@ bool guarded(const char* where, Fn&& fn) {
 // Alles, was an einer VR-Sitzung hängt.
 class Session {
 public:
-    Session(std::shared_ptr<Instance> instance, XrSession session, ID3D11Device* device, uint32_t maxLayers)
-        : m_instance(std::move(instance)), m_session(session), m_maxLayers(maxLayers) {
+    Session(std::shared_ptr<Instance> instance, XrSession session, XrSystemId system, ID3D11Device* device, uint32_t maxLayers)
+        : m_instance(std::move(instance)), m_session(session), m_system(system), m_maxLayers(maxLayers) {
         m_device = device;
         device->GetImmediateContext(&m_context);
         createContextState();
@@ -75,16 +78,30 @@ public:
         m_worker.join();
         m_leap.stop();
         if (m_overlayReady) withOwnState([this] {
+            m_hint.destroy();
             m_pad.destroy();
             m_overlay.destroy();
         });
     }
 
-    void setViewType(XrViewConfigurationType type) { m_viewType = type; }
+    void setViewType(XrViewConfigurationType type) {
+        m_viewType = type;
+        note(describeViews(next(), m_instance->handle, m_system, type));
+    }
+    void swapchainCreated(XrSwapchain handle, const XrSwapchainCreateInfo& info) {
+        const std::lock_guard lock(m_mutex);
+        m_gameImages[handle] = info;
+        m_gameImages[handle].next = nullptr;
+    }
+    void swapchainDestroyed(XrSwapchain handle) {
+        const std::lock_guard lock(m_mutex);
+        m_gameImages.erase(handle);
+    }
     const XrApi& next() const { return m_instance->next; }
     XrInstance instance() const { return m_instance->handle; }
 
     XrResult endFrame(const XrFrameEndInfo* info) {
+        const double begin = clockSeconds();
         m_quads.clear();
         if (m_contextState && !m_disabled && info && info->layerCount > 0) {
             withOwnState([&] {
@@ -94,6 +111,8 @@ public:
                 publish(LayerState::Failed);
             });
         }
+        m_ownSeconds += clockSeconds() - begin;
+        ++m_frames;
         if (m_quads.empty() || info->layerCount + m_quads.size() > m_maxLayers) {
             return next().EndFrame(m_session, info);
         }
@@ -116,6 +135,83 @@ public:
     }
 
 private:
+    // Merkt Text für das Protokoll vor. Geschrieben wird er abseits des Bildtakts.
+    void note(std::string text) {
+        const std::lock_guard lock(m_mutex);
+        if (m_notes.size() < 200) m_notes.push_back(std::move(text));
+    }
+
+    // Woraus sich das Bild des Spiels zusammensetzt. Kommt nur ins Protokoll, wenn sich etwas ändert.
+    void describeFrame(const XrFrameEndInfo& info) {
+        uint64_t mark = 14695981039346656037u;
+        const auto mix = [&mark](uint64_t v) { mark = (mark ^ v) * 1099511628211u; };
+        for (uint32_t i = 0; i < info.layerCount; ++i) {
+            const auto* header = info.layers[i];
+            if (!header) continue;
+            mix(static_cast<uint64_t>(header->type));
+            if (header->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+            const auto& l = *reinterpret_cast<const XrCompositionLayerProjection*>(header);
+            for (uint32_t v = 0; v < l.viewCount; ++v) {
+                mix(static_cast<uint64_t>(l.views[v].subImage.imageRect.extent.width) << 32 | static_cast<uint32_t>(l.views[v].subImage.imageRect.extent.height));
+                for (auto* p = static_cast<const XrBaseInStructure*>(l.views[v].next); p; p = p->next) mix(static_cast<uint64_t>(p->type));
+            }
+        }
+        if (mark == m_frameMark || m_frameKinds >= 20) return;
+        m_frameMark = mark;
+        ++m_frameKinds;
+        std::string out = formatted("Bild des Spiels: %u Ebenen\n", info.layerCount);
+        const std::lock_guard lock(m_mutex);
+        const auto image = [this](XrSwapchain handle) {
+            const auto it = m_gameImages.find(handle);
+            return it == m_gameImages.end() ? std::string("unbekannt") : describeSwapchain(it->second);
+        };
+        for (uint32_t i = 0; i < info.layerCount; ++i) {
+            const auto* header = info.layers[i];
+            if (!header) continue;
+            out += formatted("  Ebene %u: Typ %d\n", i, header->type);
+            if (header->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+            const auto& l = *reinterpret_cast<const XrCompositionLayerProjection*>(header);
+            for (uint32_t v = 0; v < l.viewCount; ++v) {
+                const auto& view = l.views[v];
+                const auto& r = view.subImage.imageRect;
+                out += formatted("    Ansicht %u: Ausschnitt %d,%d %dx%d Schicht %u, Winkel %.1f %.1f %.1f %.1f, Textur ", v, r.offset.x, r.offset.y,
+                                 r.extent.width, r.extent.height, view.subImage.imageArrayIndex, view.fov.angleLeft * 180 / kPi,
+                                 view.fov.angleRight * 180 / kPi, view.fov.angleUp * 180 / kPi, view.fov.angleDown * 180 / kPi) +
+                       image(view.subImage.swapchain) + "\n";
+                for (auto* p = static_cast<const XrBaseInStructure*>(view.next); p; p = p->next) {
+                    if (p->type != XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR) {
+                        out += formatted("      Zusatz Typ %d\n", p->type);
+                        continue;
+                    }
+                    const auto& d = *reinterpret_cast<const XrCompositionLayerDepthInfoKHR*>(p);
+                    out += formatted("      Tiefe: %g bis %g, Ebenen %g bis %g m, Ausschnitt %d,%d %dx%d Schicht %u, Textur ", d.minDepth, d.maxDepth, d.nearZ,
+                                     d.farZ, d.subImage.imageRect.offset.x, d.subImage.imageRect.offset.y, d.subImage.imageRect.extent.width,
+                                     d.subImage.imageRect.extent.height, d.subImage.imageArrayIndex) +
+                           image(d.subImage.swapchain) + "\n";
+                }
+            }
+        }
+        m_notes.push_back(std::move(out));
+    }
+
+    // Eine Zeile je Sekunde.
+    void describeSecond(const CarState& car) {
+        const double now = clockSeconds();
+        if (now - m_secondBegin < 1) return;
+        const float seconds = static_cast<float>(now - m_secondBegin);
+        m_secondBegin = now;
+        const Pose& head = m_overlay.head();
+        const Vec3 view = rotate(head.q, {0, 0, -1}), shift = m_overlay.correction().p;
+        const SceneState& s = car.scene;
+        note(formatted("%9.1f s | %3.0f Bilder/s, Layer %4.0f us | Auto %d%s %5.1f m/s Lenkung %+6.3f Gang %d | Sonne %+.3f %.3f Kurs %.3f Himmel %d Regen %.2f | "
+                       "Sensor %d Haende %d | Kopf %+.3f %+.3f %+.3f Blick %+.2f %+.2f | Verschiebung %+.3f %+.3f %+.3f",
+                       now, static_cast<float>(m_frames) / seconds, m_ownSeconds * 1e6 / std::max(m_frames, 1), car.car, car.driving ? "" : " (aus)", car.speed,
+                       car.steering, car.gear, s.sunAltitude, s.sunAzimuth, s.heading, s.skies, s.rain, static_cast<int>(m_leap.state()),
+                       m_overlay.visibleHands(), head.p.x, head.p.y, head.p.z, std::atan2(view.x, -view.z), view.y, shift.x, shift.y, shift.z));
+        m_frames = 0;
+        m_ownSeconds = 0;
+    }
+
     void createContextState() {
         ComPtr<ID3D11Device1> device1;
         if (FAILED(m_device.As(&device1)) || FAILED(m_context.As(&m_context1))) return;
@@ -138,12 +234,13 @@ private:
 
     void render(const XrFrameEndInfo& info) {
         std::shared_ptr<const Config> current;
-        std::shared_ptr<const PadImage> padImage;
+        std::shared_ptr<const PadImage> padImage, hintImage;
         {
             const std::lock_guard lock(m_mutex);
             if (!m_mesh) return;
             current = m_config;
             padImage = m_padImage;
+            hintImage = m_hintImage;
         }
         const Config& config = *current;
         if (!m_overlayReady) {
@@ -157,22 +254,40 @@ private:
             logLine("Hände bereit (View-Konfiguration %d)", m_viewType);
         }
         const CarState car = m_telemetry.read();
-        WheelInput wheel{car.driving ? car.car : -1, car.steering, car.gear};
+        const double now = clockSeconds();
+        const float dt = clampf(static_cast<float>(now - m_lastRender), 0, 0.1f);
+        m_lastRender = now;
+        WheelInput wheel;
+        wheel.car = car.driving ? car.car : -1;
+        wheel.driving = car.driving;
+        wheel.steering = config.wheel.steeringReversed ? -car.steering : car.steering;
+        wheel.gear = car.gear;
+        if (config.hands.gameLight) wheel.light = m_sun.update(car, config.wheel.steeringReversed, dt);
         for (uint32_t i = 0; i < info.layerCount && wheel.space == XR_NULL_HANDLE; ++i) {
             if (info.layers[i] && info.layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) wheel.space = info.layers[i]->space;
         }
         // Das Pad kommt zuerst, damit die Hände davor zu sehen sind.
-        const Pose game = config.pad.enabled ? m_overlay.gamePose(info.displayTime, wheel.space) : Pose{};
+        const Pose place = config.pad.enabled || hintImage ? m_overlay.gamePose(info.displayTime, wheel.space) : Pose{};
+        const Pose game = place * m_overlay.correction();
         const uint32_t keys = !config.pad.enabled ? 0
                               : config.pad.align ? pressedPadKeys()
                                                  : pressedPadKeys(config.pad, g_status ? g_status->padPressed : 0);
         if (config.pad.enabled) {
             m_pad.render(next(), m_session, m_device.Get(), m_context.Get(), m_overlay.space(), game * padPose(config.pad.place),
-                         config.pad.place.sizePercent * 0.01f, padImage, keys, m_quads);
+                         kPadWidth * 1e-5f * config.pad.place.sizePercent, kPadHeight * 1e-5f * config.pad.place.sizePercent, padImage, keys, m_quads);
         }
         m_overlay.render(m_context.Get(), info.displayTime, m_leap, config, m_quads, wheel);
         if (config.pad.align) reportTaps(config.pad.place, game, keys & ~m_padKeys);
         m_padKeys = keys;
+        if (hintImage) {
+            m_hint.render(next(), m_session, m_device.Get(), m_context.Get(), m_overlay.space(), place * Pose{{}, {0, 0.06f, -0.95f}}, kHintWidth,
+                          kHintHeight, hintImage, 0, m_quads);
+        }
+        reportSample(car);
+        if (config.report) {
+            describeFrame(info);
+            describeSecond(car);
+        }
         if (m_overlay.failed()) {
             m_disabled = true;
             publish(LayerState::Failed);
@@ -181,6 +296,8 @@ private:
             g_status->visibleHands = m_overlay.visibleHands();
             g_status->leapState = static_cast<int32_t>(m_leap.state());
             g_status->car = wheel.car;
+            g_status->driving = car.driving;
+            g_status->speed = car.speed;
         }
     }
 
@@ -198,6 +315,68 @@ private:
         }
     }
 
+    // Messungen für die Selbstkalibrierung, die das Programm auswertet.
+    void reportSample(const CarState& car) {
+        if (!g_status || !(m_overlay.sample() || m_overlay.recentered())) return;
+        const auto send = [](const LayerSample& sample) {
+            g_status->samples[g_status->sampleCount % kLayerSamples] = sample;
+            MemoryBarrier();
+            g_status->sampleCount = g_status->sampleCount + 1;
+        };
+        const auto fill = [](float (&to)[7], const Pose& p) { to[0] = p.q.x, to[1] = p.q.y, to[2] = p.q.z, to[3] = p.q.w, to[4] = p.p.x, to[5] = p.p.y, to[6] = p.p.z; };
+        LayerSample out{};
+        out.seconds = clockSeconds();
+        out.steering = car.steering;
+        if (const auto& change = m_overlay.recentered()) {
+            out.recentered = 1;
+            fill(out.head, *change);
+            send(out);
+            note(formatted("%9.1f s | neu zentriert: %+.3f %+.3f %+.3f", out.seconds, change->p.x, change->p.y, change->p.z));
+            return;
+        }
+        fill(out.head, m_overlay.sample()->head);
+        for (int side = 0; side < 2; ++side) {
+            const SteerSample::Side& hand = m_overlay.sample()->hands[side];
+            out.grip[side] = hand.grip;
+            out.point[side][0] = hand.point.x, out.point[side][1] = hand.point.y, out.point[side][2] = hand.point.z;
+        }
+        send(out);
+    }
+
+    // Die Anleitung, die das Programm gerade zeigen will.
+    void updateHint() {
+        Hint hint = g_status ? static_cast<Hint>(g_status->hint) : Hint::None;
+        if (hint < Hint::None || hint > Hint::Outline || GetTickCount() - g_status->hintTick > 3000) hint = Hint::None;
+        const int progress = hint == Hint::None ? 0 : g_status->hintProgress / 4;
+        if (hint == m_shownHint && progress == m_shownProgress) return;
+        m_shownHint = hint;
+        m_shownProgress = progress;
+        const auto image = hint == Hint::None ? nullptr : std::make_shared<const PadImage>(drawHint(hint, progress * 4));
+        const std::lock_guard lock(m_mutex);
+        m_hintImage = image;
+    }
+
+    void writeReport(bool wanted) {
+        std::vector<std::string> notes;
+        {
+            const std::lock_guard lock(m_mutex);
+            notes.swap(m_notes);
+        }
+        if (!wanted) return;
+        if (!m_report.isOpen()) {
+            m_report.open();
+            m_report.write("VR-Assistent " VRA_VERSION ", Protokoll der letzten Fahrt\n" + m_instance->description);
+        }
+        for (const std::string& text : notes) m_report.write(text);
+        // Alle Werte der Telemetrie einmal, sobald das Auto fährt.
+        const CarState car = m_telemetry.read();
+        m_drivenTicks += car.driving;
+        if (!m_telemetryNoted && car.driving && (car.speed > 5 || m_drivenTicks > 30)) {
+            m_telemetryNoted = true;
+            m_report.write("Telemetrie:\n" + m_telemetry.describe() + "Ende der Telemetrie\n");
+        }
+    }
+
     void work() {
         auto shaders = std::async(std::launch::async, HandRenderer::prepare);
         auto mesh = std::make_unique<HandMesh>(buildHandMesh());
@@ -209,13 +388,17 @@ private:
         m_mesh = std::move(mesh);
         m_padImage = padImage;
         int ticks = 0;
-        // Beim Ausrichten sollen Änderungen sofort zu sehen sein.
-        const auto aligning = [this] { return m_config->wheel.outline || m_config->pad.align; };
+        // Beim Ausrichten und Kalibrieren sollen Änderungen sofort zu sehen sein.
+        const auto aligning = [this] { return m_config->wheel.outline || m_config->pad.align || m_shownHint != Hint::None; };
         while (!m_wake.wait_for(lock, std::chrono::milliseconds(aligning() ? 50 : 500), [this] { return m_stop; })) {
             const int wait = aligning() ? 10 : 1;
             const std::shared_ptr<const Config> old = m_config;
             lock.unlock();
-            if (++ticks % wait == 0) m_telemetry.refresh();
+            if (++ticks % wait == 0) {
+                m_telemetry.refresh();
+                guarded("Protokoll", [&] { writeReport(old->report); });
+            }
+            updateHint();
             const uint64_t current = configTimestamp();
             std::shared_ptr<const Config> config = old;
             if (current != stamp) {
@@ -228,10 +411,14 @@ private:
             m_config = config;
             m_padImage = padImage;
         }
+        const bool report = m_config->report;
+        lock.unlock();
+        guarded("Protokoll", [&] { writeReport(report); });
     }
 
     std::shared_ptr<Instance> m_instance;
     XrSession m_session;
+    XrSystemId m_system;
     uint32_t m_maxLayers;
     XrViewConfigurationType m_viewType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 
@@ -243,7 +430,9 @@ private:
     LeapSource m_leap;
     TelemetrySource m_telemetry;
     HandOverlay m_overlay;
-    PadOverlay m_pad;
+    PadOverlay m_pad, m_hint;
+    SunLight m_sun;
+    double m_lastRender = 0;
     uint32_t m_padKeys = 0;
     bool m_overlayReady = false;
     bool m_disabled = false;
@@ -251,12 +440,25 @@ private:
     std::vector<const XrCompositionLayerBaseHeader*> m_layers;
 
     std::thread m_worker;
-    std::mutex m_mutex;  // schützt m_stop, m_config, m_mesh, m_padImage
+    std::mutex m_mutex;  // schützt m_stop, m_config, m_mesh, m_padImage, m_hintImage, m_notes, m_gameImages
     std::condition_variable m_wake;
     bool m_stop = false;
     std::shared_ptr<const Config> m_config;
     std::unique_ptr<HandMesh> m_mesh;
-    std::shared_ptr<const PadImage> m_padImage;
+    std::shared_ptr<const PadImage> m_padImage, m_hintImage;
+    std::vector<std::string> m_notes;
+    std::unordered_map<XrSwapchain, XrSwapchainCreateInfo> m_gameImages;
+
+    // nur im Bildtakt
+    uint64_t m_frameMark = 0;
+    int m_frameKinds = 0, m_frames = 0;
+    double m_secondBegin = 0, m_ownSeconds = 0;
+    // nur im Nebenlauf
+    DriveReport m_report;
+    bool m_telemetryNoted = false;
+    int m_drivenTicks = 0;
+    Hint m_shownHint = Hint::None;
+    int m_shownProgress = 0;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -267,6 +469,13 @@ std::shared_mutex g_mutex;
 // Abbau statischer Objekte womöglich schon entladen.
 auto& g_instances = *new std::unordered_map<XrInstance, std::shared_ptr<Instance>>;
 auto& g_sessions = *new std::unordered_map<XrSession, std::shared_ptr<Session>>;
+// Auch Sitzungen ohne Direct3D 11, in denen die Layer nichts zeichnet, aber alles durchreichen muss.
+auto& g_owners = *new std::unordered_map<XrSession, std::shared_ptr<Instance>>;
+struct GameSwapchain {
+    std::shared_ptr<Instance> instance;
+    XrSession session;
+};
+auto& g_swapchains = *new std::unordered_map<XrSwapchain, GameSwapchain>;  // nur die des Spiels
 
 std::shared_ptr<Instance> findInstance(XrInstance handle) {
     const std::shared_lock lock(g_mutex);
@@ -278,6 +487,12 @@ std::shared_ptr<Session> findSession(XrSession handle) {
     const std::shared_lock lock(g_mutex);
     const auto it = g_sessions.find(handle);
     return it == g_sessions.end() ? nullptr : it->second;
+}
+
+std::shared_ptr<Instance> findOwner(XrSession handle) {
+    const std::shared_lock lock(g_mutex);
+    const auto it = g_owners.find(handle);
+    return it == g_owners.end() ? nullptr : it->second;
 }
 
 bool isSimulation() {
@@ -304,7 +519,11 @@ void openStatus() {
     g_status->visibleHands = 0;
     g_status->car = -1;
     g_status->tapCount = 0;
+    g_status->driving = 0;
+    g_status->speed = 0;
+    g_status->sampleCount = 0;
     g_status->padPressed = 0;
+    g_status->hint = 0;
     publish(LayerState::Loaded);
 }
 
@@ -328,6 +547,11 @@ XrResult XRAPI_CALL layerDestroyInstance(XrInstance handle) {
         }
     }
     orphans.clear();
+    {
+        const std::unique_lock lock(g_mutex);
+        std::erase_if(g_owners, [&](const auto& entry) { return entry.second == instance; });
+        std::erase_if(g_swapchains, [&](const auto& entry) { return entry.second.instance == instance; });
+    }
     return instance->next.DestroyInstance(handle);
 }
 
@@ -336,6 +560,10 @@ XrResult XRAPI_CALL layerCreateSession(XrInstance handle, const XrSessionCreateI
     if (!instance) return XR_ERROR_HANDLE_INVALID;
     const XrResult result = instance->next.CreateSession(handle, info, session);
     if (XR_FAILED(result) || !info) return result;
+    {
+        const std::unique_lock lock(g_mutex);
+        g_owners[*session] = instance;
+    }
 
     ID3D11Device* device = nullptr;
     for (auto* p = static_cast<const XrBaseInStructure*>(info->next); p; p = p->next) {
@@ -355,7 +583,7 @@ XrResult XRAPI_CALL layerCreateSession(XrInstance handle, const XrSessionCreateI
     }
     logLine("Sitzung erstellt (%s, bis zu %u Ebenen)", properties.systemName, maxLayers);
     guarded("Sitzung", [&] {
-        auto created = std::make_shared<Session>(instance, *session, device, maxLayers);
+        auto created = std::make_shared<Session>(instance, *session, info->systemId, device, maxLayers);
         const std::unique_lock lock(g_mutex);
         g_sessions[*session] = std::move(created);
     });
@@ -363,30 +591,59 @@ XrResult XRAPI_CALL layerCreateSession(XrInstance handle, const XrSessionCreateI
 }
 
 XrResult XRAPI_CALL layerDestroySession(XrSession handle) {
+    const auto instance = findOwner(handle);
+    if (!instance) return XR_ERROR_HANDLE_INVALID;
     auto session = findSession(handle);
-    if (!session) return XR_ERROR_HANDLE_INVALID;
-    const PFN_xrDestroySession next = session->next().DestroySession;
     {
         const std::unique_lock lock(g_mutex);
         g_sessions.erase(handle);
+        g_owners.erase(handle);
+        std::erase_if(g_swapchains, [&](const auto& entry) { return entry.second.session == handle; });
     }
+    if (session) publish(LayerState::Loaded);
     session.reset();  // gibt unsere Swapchains frei, solange die Sitzung noch existiert
     logLine("Sitzung beendet");
-    publish(LayerState::Loaded);
-    return next(handle);
+    return instance->next.DestroySession(handle);
 }
 
 XrResult XRAPI_CALL layerBeginSession(XrSession handle, const XrSessionBeginInfo* info) {
+    const auto instance = findOwner(handle);
+    if (!instance) return XR_ERROR_HANDLE_INVALID;
     const auto session = findSession(handle);
-    if (!session) return XR_ERROR_HANDLE_INVALID;
-    if (info) session->setViewType(info->primaryViewConfigurationType);
-    return session->next().BeginSession(handle, info);
+    if (info && session) guarded("Sitzungsbeginn", [&] { session->setViewType(info->primaryViewConfigurationType); });
+    return instance->next.BeginSession(handle, info);
+}
+
+XrResult XRAPI_CALL layerCreateSwapchain(XrSession handle, const XrSwapchainCreateInfo* info, XrSwapchain* swapchain) {
+    const auto instance = findOwner(handle);
+    if (!instance) return XR_ERROR_HANDLE_INVALID;
+    const XrResult result = instance->next.CreateSwapchain(handle, info, swapchain);
+    if (XR_FAILED(result) || !info || !swapchain) return result;
+    {
+        const std::unique_lock lock(g_mutex);
+        g_swapchains[*swapchain] = {instance, handle};
+    }
+    if (const auto session = findSession(handle)) guarded("Swapchain", [&] { session->swapchainCreated(*swapchain, *info); });
+    return result;
+}
+
+XrResult XRAPI_CALL layerDestroySwapchain(XrSwapchain handle) {
+    GameSwapchain known{};
+    {
+        const std::unique_lock lock(g_mutex);
+        const auto it = g_swapchains.find(handle);
+        if (it == g_swapchains.end()) return XR_ERROR_HANDLE_INVALID;
+        known = it->second;
+        g_swapchains.erase(it);
+    }
+    if (const auto session = findSession(known.session)) session->swapchainDestroyed(handle);
+    return known.instance->next.DestroySwapchain(handle);
 }
 
 XrResult XRAPI_CALL layerEndFrame(XrSession handle, const XrFrameEndInfo* info) {
-    const auto session = findSession(handle);
-    if (!session) return XR_ERROR_HANDLE_INVALID;
-    return session->endFrame(info);
+    if (const auto session = findSession(handle)) return session->endFrame(info);
+    const auto instance = findOwner(handle);
+    return instance ? instance->next.EndFrame(handle, info) : XR_ERROR_HANDLE_INVALID;
 }
 
 XrResult XRAPI_CALL layerGetInstanceProcAddr(XrInstance handle, const char* name, PFN_xrVoidFunction* function) {
@@ -400,6 +657,8 @@ XrResult XRAPI_CALL layerGetInstanceProcAddr(XrInstance handle, const char* name
         {"xrCreateSession", reinterpret_cast<PFN_xrVoidFunction>(layerCreateSession)},
         {"xrDestroySession", reinterpret_cast<PFN_xrVoidFunction>(layerDestroySession)},
         {"xrBeginSession", reinterpret_cast<PFN_xrVoidFunction>(layerBeginSession)},
+        {"xrCreateSwapchain", reinterpret_cast<PFN_xrVoidFunction>(layerCreateSwapchain)},
+        {"xrDestroySwapchain", reinterpret_cast<PFN_xrVoidFunction>(layerDestroySwapchain)},
         {"xrEndFrame", reinterpret_cast<PFN_xrVoidFunction>(layerEndFrame)},
     };
     for (const auto& hook : kHooks) {
@@ -444,6 +703,7 @@ XrResult XRAPI_CALL layerCreateInstance(const XrInstanceCreateInfo* info, const 
         logLine("Layer " VRA_VERSION " geladen in \"%s\"", info->applicationInfo.applicationName);
         instance->active = instance->next.load(*handle, nextInfo->nextGetInstanceProcAddr);
         if (!instance->active) publish(LayerState::Failed);
+        guarded("Protokoll", [&] { instance->description = describeInstance(*handle, nextInfo->nextGetInstanceProcAddr, *info); });
     }
     const std::unique_lock lock(g_mutex);
     g_instances[*handle] = std::move(instance);

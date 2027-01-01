@@ -7,11 +7,14 @@
 #include <set>
 #include <string>
 
+#include "core/calibration.h"
 #include "core/config.h"
 #include "core/grip.h"
 #include "core/hand.h"
 #include "core/hand_mesh.h"
+#include "core/ini.h"
 #include "core/holo_window.h"
+#include "core/light.h"
 #include "core/pad.h"
 #include "core/telemetry.h"
 #include "core/wheel.h"
@@ -231,6 +234,15 @@ static void testTelemetry() {
     CHECK(state.car == 0 && state.driving && near(state.steering, -0.75f));
     CHECK(readTelemetryLayout(test::telemetry("dallarap217", 0, true)).car == 1);
     CHECK(readTelemetryLayout(test::telemetry("porsche992rgt3", 0, true)).car == -1);
+    CHECK(!state.scene.known);
+    const auto sunny = test::telemetry("bmwm4gt3", 0, true, 0, 0, 1, {{"SolarAltitude", 0.5f}, {"YawNorth", 1.5f}, {"Skies", 2}, {"Speed", 33}},
+                                       "   SuitDesignStr: 3,ff0000,00ff00,0000ff\n");
+    const CarState outside = readCarState(sunny, readTelemetryLayout(sunny));
+    CHECK(outside.scene.known && near(outside.scene.sunAltitude, 0.5f) && near(outside.scene.heading, 1.5f) && outside.scene.skies == 2);
+    CHECK(near(outside.speed, 33) && outside.scene.sunAzimuth == 0);
+    const std::string described = describeTelemetry(sunny);
+    CHECK(described.find("SuitDesignStr: 3,ff0000") != std::string::npos && described.find("SolarAltitude | Typ 4 x 1") != std::string::npos);
+    CHECK(described.find("UserName") == std::string::npos);
     const auto garage = test::telemetry("bmwm4gt3", 0, false);
     CHECK(!readCarState(garage, readTelemetryLayout(garage)).driving);
 
@@ -239,13 +251,193 @@ static void testTelemetry() {
         const std::vector<uint8_t> cut(memory.begin(), memory.begin() + static_cast<long>(size));
         readCarState(cut, readTelemetryLayout(cut));
         readCarState(cut, layout);
+        describeTelemetry(cut);
     }
     for (size_t at = 0; at < 80; ++at) {
         for (const uint8_t value : {uint8_t{0x7F}, uint8_t{0x80}, uint8_t{0xFF}}) {
             auto broken = memory;
             broken[at] = value;
             readCarState(broken, readTelemetryLayout(broken));
+            describeTelemetry(broken);
         }
+    }
+}
+
+// Fahrt zum Kalibrieren: Lenkrad und Sensor stehen woanders, als die Einstellungen sagen.
+struct Ride {
+    RealWheel wheel = test::rigWheel();
+    MountConfig mount = test::rigMount();
+    float direction = 1, noise = 0.004f, lag = 0.03f;
+    bool looks = true;
+    Vec3 places[2] = {{-0.19f, 0.01f, 0}, {0.185f, 0.02f, 0}};  // Knöchel im Bezugssystem des Lenkrads
+
+    SteerSample at(float t, uint32_t grip = 1) const {
+        const auto random = [this] { return noise * (static_cast<float>(std::rand() % 2001) / 1000 - 1) * 1.7f; };
+        const auto turn = [](float time) { return test::steeringAt(time); };
+        SteerSample s;
+        s.seconds = t;
+        s.steering = direction * turn(t - lag);
+        if (looks) s.head = test::lookingHead(t);
+        const Pose sensor = mount.type == MountType::Headset ? s.head * sensorPose(mount) : sensorPose(mount);
+        const Pose turned = realWheelPose(wheel) * Pose{axisAngle({0, 0, 1}, turn(t)), {}};
+        for (int side = 0; side < 2; ++side) {
+            s.hands[side] = {grip, transform(inverse(sensor), transform(turned, places[side])) + Vec3{random(), random(), random()}};
+        }
+        return s;
+    }
+    std::vector<SteerSample> drive(float seconds) const {
+        std::vector<SteerSample> all;
+        for (float t = 0; t < seconds; t += 0.05f) all.push_back(at(t));
+        return all;
+    }
+};
+
+static float away(const RealWheel& a, const RealWheel& b) {
+    return length(Vec3{a.xMm - b.xMm, a.yMm - b.yMm, a.zMm - b.zMm});
+}
+
+static void testCalibration() {
+    std::srand(7);
+    Ride ride;
+    CHECK(away(realWheelFrom(realWheelPose(ride.wheel)), ride.wheel) < 0.01f);
+    CHECK(near(realWheelFrom(realWheelPose(ride.wheel)).yawDeg, -4, 1e-3f) && near(realWheelFrom(realWheelPose(ride.wheel)).tiltDeg, 28, 1e-3f));
+
+    // Sensor an der Brille, 3 cm und einige Grad neben der Einstellung: beides wird gefunden.
+    const MountConfig set;
+    auto samples = ride.drive(18);
+    auto found = calibrate(samples, set, nullptr, {true, true, false});
+    CHECK(found && !found->steeringReversed && found->mountFound && found->mount.type == MountType::Headset);
+    if (found) {
+        std::printf("Kalibrierung: Lenkrad %.1f mm, %.1f/%.1f°, Sensor %.0f %.0f %.0f mm %.1f %.1f %.1f° daneben, Rest %.1f mm, Unsicherheit %.1f mm %.1f°\n",
+                    away(found->wheel, ride.wheel), found->wheel.tiltDeg - 28, found->wheel.yawDeg + 4, found->mount.xMm - 12,
+                    found->mount.yMm + 25, found->mount.zMm + 80, found->mount.tiltDownDeg - 9, found->mount.yawDeg + 4,
+                    found->mount.rollDeg - 3, found->errorMm, found->wheelSigmaMm, found->wheelSigmaDeg);
+        CHECK(away(found->wheel, ride.wheel) < 15 && std::fabs(found->wheel.tiltDeg - 28) < 2 && std::fabs(found->wheel.yawDeg + 4) < 2);
+        CHECK(std::fabs(found->mount.tiltDownDeg - 9) < 2 && std::fabs(found->mount.yawDeg + 4) < 2 && std::fabs(found->mount.rollDeg - 3) < 2);
+    }
+    // Andersherum montiert und iRacing zählt den Lenkwinkel umgekehrt.
+    ride.mount.flipped = true;
+    ride.direction = -1;
+    samples = ride.drive(18);
+    found = calibrate(samples, set, nullptr, {true, true, false});
+    CHECK(found && found->mount.flipped && found->steeringReversed && away(found->wheel, ride.wheel) < 15);
+    // Sensor am Rig, eingestellt war die Brille.
+    Ride desk = ride;
+    desk.direction = 1;
+    desk.mount = {};
+    desk.mount.type = MountType::Desk;
+    desk.mount.yMm = -450, desk.mount.zMm = -350;
+    found = calibrate(desk.drive(18), set, nullptr, {true, true, false});
+    CHECK(found && found->mount.type == MountType::Desk && !found->mount.flipped && away(found->wheel, desk.wheel) < 10);
+    // Ohne Kopfbewegung bleibt der Sitz offen, aber die Hände kommen trotzdem ans Lenkrad.
+    ride.mount.flipped = false;
+    ride.direction = 1;
+    ride.looks = false;
+    samples = ride.drive(12);
+    found = calibrate(samples, set, nullptr, {true, true, false});
+    CHECK(found && !found->mountFound);
+    if (found) {
+        const Pose shown = inverse(realWheelPose(found->wheel)) * sensorPose(found->mount);
+        CHECK(length(transform(shown, samples[0].hands[1].point) - rotate(axisAngle({0, 0, 1}, samples[0].steering), ride.places[1])) < 0.02f);
+    }
+    // Wer nicht lenkt, verrät nichts.
+    Ride still = ride;
+    std::vector<SteerSample> parked(200, still.at(0));
+    CHECK(!calibrate(parked, set, nullptr, {true, true, false}));
+
+    // Ganzer Ablauf: anbieten, zugreifen, lenken, umsehen, fertig. Dann zentriert der Fahrer neu.
+    ride.looks = true;
+    Config config;
+    config.pad.place.xMm = 300;
+    Calibrator guide;
+    guide.start(0);
+    Calibrator::Result result;
+    float t = 0;
+    std::set<Hint> seen;
+    for (; t < 60 && !result.finished; t += 0.05f) {
+        guide.add(ride.at(t));
+        seen.insert(guide.hint());
+        if (static_cast<int>(t / 0.05f) % 5 == 0) result = guide.update(config, 0, t);
+    }
+    CHECK(result.finished && result.aligned && result.changed && config.wheel.real.known && config.wheel.cars[0].enabled);
+    CHECK(seen.count(Hint::Steer) && seen.count(Hint::Look) && guide.hint() == Hint::Done);
+    std::printf("Ablauf: fertig nach %.0f s, Lenkrad %.1f mm daneben\n", t, away(config.wheel.real, ride.wheel));
+    CHECK(away(config.wheel.real, ride.wheel) < 15);
+    CHECK(near(config.wheel.cars[0].xMm, config.wheel.real.xMm, 0.01f));
+    const auto straight = handCorrection(config.wheel, 0);
+    CHECK(straight && length(straight->p) < 0.1f && !handCorrection(config.wheel, 1) && !handCorrection(config.wheel, -1));
+    config.wheel.cars[0].yMm += 60;
+    const auto raised = handCorrection(config.wheel, 0);
+    CHECK(raised && near(transform(*raised, realWheelPose(config.wheel.real).p), wheelPose(config.wheel.cars[0], 0).p));
+    config.wheel.cars[0].yMm += 600;
+    CHECK(!handCorrection(config.wheel, 0));
+
+    // Neu zentriert: Alles Echte wandert gemeinsam, der Abstand vom Nummernpad zum Lenkrad bleibt.
+    const Pose change{axisAngle({0, 1, 0}, 0.1f), {0.03f, 0.02f, -0.05f}};
+    const auto between = [&] { return length(padPose(config.pad.place).p - realWheelPose(config.wheel.real).p); };
+    const float apart = between();
+    guide.recentered(change, config);
+    CHECK(near(between(), apart, 1e-3f));
+    Ride moved = ride;
+    moved.wheel = realWheelFrom(change * realWheelPose(ride.wheel));
+    CHECK(away(config.wheel.real, moved.wheel) < 20);
+    // Auch ohne Meldung findet es die neue Lage beim Fahren selbst.
+    moved.wheel.xMm += 40;
+    bool followed = false;
+    for (const float end = t + 40; t < end; t += 0.05f) {
+        guide.add(moved.at(t, 5));
+        if (static_cast<int>(t / 0.05f) % 5 == 0) followed |= guide.update(config, 0, t).changed;
+    }
+    std::printf("Nachgeführt: %.1f mm daneben\n", away(config.wheel.real, moved.wheel));
+    CHECK(followed && away(config.wheel.real, moved.wheel) < 15 && guide.hint() == Hint::None);
+
+    // Greift die Hand zu, um und wieder los?
+    GripWatch grip;
+    const Hand fist = test::curled(-0.62f, -0.25f), open = test::curled(-0.1f, 0);
+    CHECK(grip.update(&open, 0.01f) == 0 && grip.update(&fist, 0.01f) == 1 && grip.update(nullptr, 0.05f) == 0);
+    CHECK(grip.update(&fist, 0.01f) == 1 && grip.update(&open, 0.01f) == 0 && grip.update(&fist, 0.01f) == 2);
+}
+
+static void testIni() {
+    const std::string file = "[Display]\r\nDepthLayerExtensionEnabled=5\r\n[OpenXR]\r\nA=1 ; eins\r\n DepthLayerExtensionEnabled = 0   ; (0=off) tief=1\r\nB=\r\n";
+    std::string text = file;
+    CHECK(iniNumber(text, "OpenXR", "DepthLayerExtensionEnabled") == 0 && iniNumber(text, "OpenXR", "A") == 1);
+    CHECK(!iniNumber(text, "OpenXR", "B") && !iniNumber(text, "OpenXR", "C") && !iniNumber("", "", ""));
+    CHECK(!setIniNumber(text, "OpenXR", "C", 1) && text == file);
+    CHECK(setIniNumber(text, "OpenXR", "DepthLayerExtensionEnabled", 1));
+    CHECK(text.size() == file.size() && text.find("DepthLayerExtensionEnabled = 1   ; (0=off) tief=1\r\n") != std::string::npos);
+    CHECK(iniNumber(text, "Display", "DepthLayerExtensionEnabled") == 5);
+}
+
+static void testLight() {
+    // Ein klarer Nachmittag sieht etwa so aus wie das Licht ohne Angaben.
+    const SceneLight plain, day = sceneLight(0.65f, 0, 0, 0, 0, false), dusk = sceneLight(0.03f, 0, 0, 0, 0, true),
+                            night = sceneLight(-0.5f, 0, 0, 0, 0, true), rain = sceneLight(0.65f, 0, 0, 3, 1, true);
+    CHECK(near(day.sun.y, plain.sun.y, 0.25f) && near(day.sky.y, plain.sky.y, 0.05f));
+    CHECK(dusk.sun.x > 3 * dusk.sun.z && dusk.sky.y < 0.6f * day.sky.y);       // abends warm und dunkler
+    CHECK(length(night.sun) < 1e-3f && night.sky.y < 0.15f * day.sky.y && night.sky.y > 0.02f);
+    CHECK(length(rain.sun) < 0.05f && std::fabs(rain.sky.x - rain.sky.z) < 0.02f);
+    // Sonne im Osten, Fahrt nach Norden: Licht von rechts. Fahrt nach Osten: von vorne.
+    CHECK(near(sceneLight(0, kPi / 2, 0, 0, 0, true).toSun, {1, 0.02f, 0}, 0.01f));
+    CHECK(near(sceneLight(0, kPi / 2, kPi / 2, 0, 0, true).toSun, {0, 0.02f, -1}, 0.01f));
+    CHECK(sceneLight(0.4f, kPi, 0, 0, 0, true).sun.y < 0.5f * sceneLight(0.4f, 0, 0, 0, 0, true).sun.y);  // von hinten hält das Dach ab
+    // In welche Richtung iRacing zählt, findet sich in einer Linkskurve.
+    for (const float clockwise : {1.0f, -1.0f}) {
+        SunLight source;
+        CarState car;
+        car.speed = 40;
+        car.scene.known = true;
+        car.scene.sunAltitude = 0.3f;
+        car.scene.sunAzimuth = 0;
+        SceneLight light;
+        float heading = 0;
+        for (int i = 0; i < 900; ++i) {
+            car.steering = i < 400 ? 0.6f : 0;
+            if (i < 400) heading -= 0.004f;  // nach links, also gegen den Uhrzeigersinn
+            car.scene.heading = clockwise * heading;
+            light = source.update(car, false, 0.011f);
+        }
+        CHECK(light.toSun.x > 0.5f);  // Norden liegt jetzt rechts
     }
 }
 
@@ -761,6 +953,9 @@ int main() {
     testSkin();
     testHoloWindow();
     testTelemetry();
+    testIni();
+    testLight();
+    testCalibration();
     testShifts();
     testDriverHand();
     testWheel();

@@ -7,6 +7,8 @@
 //   MOCK_SHOTS   Bildnummern, z. B. "40,80"
 //   MOCK_NAME    Vorsilbe der Dateinamen
 //   MOCK_STILL   "1": Kopf stillhalten, damit sich Bilder vergleichen lassen
+//   MOCK_LOOK    "1": Kopf bewegt sich wie beim Kalibrieren (test_hands.h)
+//   MOCK_RECENTER  Sobald es diese Datei gibt, ist die Sicht neu zentriert
 //   MOCK_REJECT  "1": Bilder mit Quad-Ebenen ablehnen (Fehlerfall der Layer)
 #include "win/common.h"
 
@@ -28,6 +30,7 @@
 #include <vector>
 
 #include "core/math.h"
+#include "test_hands.h"
 
 using namespace vra;
 
@@ -48,7 +51,8 @@ std::recursive_mutex g_mutex;
 FILE* g_log = nullptr;
 std::string g_out, g_name;
 std::set<int> g_shots;
-bool g_reject = false, g_still = false;
+bool g_reject = false, g_still = false, g_look = false, g_recentered = false;
+std::string g_recenterFile;
 
 bool g_session = false, g_running = false;
 ComPtr<ID3D11Device> g_device;
@@ -98,6 +102,10 @@ Pose pose(const XrPosef& p) {
 
 // Kopf schwankt leicht und blickt etwas nach unten, wie beim Fahren.
 Pose headAt(XrTime time) {
+    if (g_look) {
+        const Pose head = test::lookingHead(static_cast<double>(time) * 1e-9);
+        return g_recentered ? Pose{axisAngle({0, 1, 0}, 0.15f), {-0.08f, 0, 0}} * head : head;
+    }
     const double t = g_still ? 0 : static_cast<double>(time) * 1e-9;
     return {axisAngle({0, 1, 0}, 0.12f * static_cast<float>(std::sin(t * 1.3))) * axisAngle({1, 0, 0}, -0.22f),
             {0.02f * static_cast<float>(std::sin(t * 0.9)), 0.01f * static_cast<float>(std::sin(t * 1.7)), 0.0f}};
@@ -256,6 +264,8 @@ XrResult XRAPI_CALL mockCreateInstance(const XrInstanceCreateInfo* info, XrInsta
     g_name = env("MOCK_NAME").empty() ? "bild" : env("MOCK_NAME");
     g_reject = env("MOCK_REJECT") == "1";
     g_still = env("MOCK_STILL") == "1";
+    g_look = env("MOCK_LOOK") == "1";
+    g_recenterFile = env("MOCK_RECENTER");
     g_shots.clear();
     const std::string shots = env("MOCK_SHOTS");
     for (size_t p = 0; p < shots.size(); p = shots.find(',', p) == std::string::npos ? shots.size() : shots.find(',', p) + 1) {
@@ -463,6 +473,10 @@ XrResult XRAPI_CALL mockReleaseSwapchainImage(XrSwapchain handle, const XrSwapch
 }
 XrResult XRAPI_CALL mockWaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState* state) {
     const XrTime now = clockNow();
+    if (!g_recenterFile.empty() && !g_recentered && GetFileAttributesA(g_recenterFile.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        const std::lock_guard lock(g_mutex);
+        g_recentered = true;
+    }
     if (g_nextDisplay > now + kFrame * 2) Sleep(static_cast<DWORD>((g_nextDisplay - now - kFrame * 2) / 1'000'000 + 1));
     g_nextDisplay = std::max(g_nextDisplay + kFrame, clockNow() + kFrame);
     ++g_waited;

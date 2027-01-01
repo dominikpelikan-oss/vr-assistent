@@ -26,6 +26,7 @@ constexpr float kPadMargin = 7;      // Rand des Gehäuses
 constexpr float kPadWidth = 4 * kPadPitch + 2 * kPadMargin, kPadHeight = 5 * kPadPitch + 2 * kPadMargin;
 
 Pose padPose(const PadPlacement& placement);
+PadPlacement padPlacement(const Pose& pose, const PadPlacement& like);  // Gegenstück, Größe wie bei like
 // Mitte einer Taste im Raum.
 Vec3 padKeyPoint(const PadPlacement& placement, int key);
 

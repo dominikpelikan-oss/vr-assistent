@@ -15,6 +15,7 @@ public:
     void refresh();   // gelegentlich, abseits des Bildtakts: verbinden und Auto bestimmen
     CarState read();  // in jedem Bild
     PitState readPit();
+    std::string describe();  // siehe describeTelemetry
 
 private:
     std::mutex m_mutex;

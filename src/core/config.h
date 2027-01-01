@@ -29,6 +29,7 @@ struct HandConfig {
     bool keepOnWheel = true;   // verliert der Sensor eine Hand, hält sie das Lenkrad
     bool shiftPaddles = true;  // beim Schalten die Wippe ziehen
     float predictionMs = 10;
+    bool gameLight = true;     // Licht nach Sonnenstand und Wetter im Spiel
 };
 
 // Autos, deren Lenkrad das Programm kennt. Reihenfolge wie in wheel.cpp.
@@ -46,9 +47,19 @@ struct WheelPlacement : Placement {
     bool enabled = false;  // erst nach dem Ausrichten, sonst verschwände die Hand an der falschen Stelle
 };
 
+// Das echte Lenkrad, gemessen vom selben Punkt aus wie das virtuelle (siehe calibration.h).
+struct RealWheel : Placement {
+    RealWheel() : Placement{0, -270, -520, 20} {}
+    float yawDeg = 0;    // zur Seite gedreht, positiv = zeigt nach rechts
+    bool known = false;  // gemessen
+};
+
 struct WheelConfig {
     bool outline = false;  // Umriss zum Ausrichten in der Brille zeigen
     WheelPlacement cars[kCars];
+    RealWheel real;
+    bool follow = true;            // Lage des echten Lenkrads beim Fahren nachführen
+    bool steeringReversed = false; // iRacing zählt den Lenkwinkel andersherum als erwartet
 };
 
 constexpr int kPadKeys = 17;
@@ -94,6 +105,9 @@ struct PanelConfig {
 
 struct Config {
     MountConfig mount;
+    bool offerCalibration = true;  // im stehenden Auto von selbst anbieten, solange nicht kalibriert
+    bool report = true;            // Protokoll der letzten Fahrt schreiben
+    bool armsHidden = false;       // Häkchen des Nutzers: Arme des Fahrers sind in iRacing aus
     HandConfig hands;
     WheelConfig wheel;
     PadConfig pad;
