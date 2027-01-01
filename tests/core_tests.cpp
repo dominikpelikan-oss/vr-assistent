@@ -57,6 +57,7 @@ static void testMath() {
 }
 
 static void testConfig() {
+    CHECK(!Config::parse("real_wheel_known = 1\nreal_wheel_y_mm = 300\n").wheel.real.known && Config::parse("real_wheel_known = 1\nreal_wheel_y_mm = -300\n").wheel.real.known);
     CHECK(Config::parse("").layerMode == LayerMode::Full && Config::parse("layer_mode = 1\n").layerMode == LayerMode::Careful);
     CHECK(Config::parse(Config::parse("layer_mode = 2\n").serialize()).layerMode == LayerMode::PassThrough);
     Config c;
@@ -375,6 +376,14 @@ static float away(const RealWheel& a, const RealWheel& b) {
     return length(Vec3{a.xMm - b.xMm, a.yMm - b.yMm, a.zMm - b.zMm});
 }
 
+static void testUpright() {
+    const Quat seat = axisAngle({0, 1, 0}, 1.2f) * axisAngle({1, 0, 0}, 0.1f) * axisAngle({0, 0, 1}, 0.05f);
+    for (const float roll : {0.0f, 90.0f, 180.0f, -90.0f}) {
+        const Quat q = upright(seat * axisAngle({0, 0, 1}, radians(roll)));
+        CHECK(near(rotate(q, {0, 1, 0}), rotate(seat, {0, 1, 0})) && near(rotate(q, {0, 0, -1}), rotate(seat, {0, 0, -1})));
+    }
+}
+
 static void testCalibration() {
     std::srand(7);
     Ride ride;
@@ -469,6 +478,27 @@ static void testCalibration() {
     }
     std::printf("Nachgeführt: %.1f mm daneben\n", away(config.wheel.real, moved.wheel));
     CHECK(followed && away(config.wheel.real, moved.wheel) < 15 && guide.hint() == Hint::None);
+
+    // Der Sensor verliert beim Lenken ständig eine Hand, mal die eine, mal die andere, selten sind beide zu sehen.
+    Config patchy;
+    Calibrator patient;
+    patient.start(0, true);
+    result = {};
+    uint32_t grips[2] = {1, 1};
+    int both = 0;
+    for (t = 0; t < 120 && !result.finished; t += 0.05f) {
+        SteerSample s = ride.at(t);
+        for (int side = 0; side < 2; ++side) {
+            const float phase = std::fmod(t + 0.6f * static_cast<float>(side), 1.2f);
+            if (phase < 0.05f) ++grips[side];
+            s.hands[side].grip = phase < 0.65f ? grips[side] : 0;
+        }
+        both += s.hands[0].grip && s.hands[1].grip;
+        patient.add(s);
+        if (static_cast<int>(t / 0.05f) % 5 == 0) result = patient.update(patchy, 0, t);
+    }
+    std::printf("Mit Aussetzern: fertig nach %.0f s, %d Messungen mit beiden Händen, Lenkrad %.1f mm daneben\n", t, both, away(patchy.wheel.real, ride.wheel));
+    CHECK(result.finished && away(patchy.wheel.real, ride.wheel) < 20);
 
     // Greift die Hand zu, um und wieder los?
     GripWatch grip;
@@ -1291,6 +1321,7 @@ int main() {
     testTelemetry();
     testIni();
     testLight();
+    testUpright();
     testCalibration();
     testShifts();
     testDriverHand();

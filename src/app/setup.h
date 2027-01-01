@@ -17,6 +17,7 @@ struct SetupFacts {
     bool iracingOpenXr = false;     // iRacing lief schon einmal im OpenXR-Modus
     std::optional<int> iracingDepth;  // gibt iRacing der Laufzeit ein Tiefenbild?
     bool numLock = false;
+    bool ultraleapLayer = false;    // Ultraleaps eigene OpenXR-Layer ist eingeschaltet
 };
 SetupFacts readSetup();
 

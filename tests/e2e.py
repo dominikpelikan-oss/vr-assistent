@@ -114,6 +114,23 @@ def green_share(path):
     return pixel_share(path, lambda r, g, b: g > 60 and g > 1.3 * r and g > 1.3 * b)
 
 
+def bar_side(path):
+    """Blaue Pixel in der unteren und der oberen Hälfte der Anleitung, ohne ihren Rand: Der Balken gehört nach unten."""
+    data = path.read_bytes()
+    width = int.from_bytes(data[18:22], "little")
+    row = (width * 3 + 3) & ~3
+    blue = [(x, y) for y in range((len(data) - 54) // row) for x in range(width // 2)
+            if data[54 + y * row + x * 3] > 225 and abs(data[55 + y * row + x * 3] - 150) < 24 and abs(data[56 + y * row + x * 3] - 70) < 24]
+    if not blue:
+        return 0, 0
+    low, high = min(y for _, y in blue), max(y for _, y in blue)
+    edge, middle = (high - low) * 0.09, (low + high) / 2
+    inside = [y for _, y in blue if low + edge < y < high - edge]
+    sides = sum(1 for y in inside if y > middle), sum(1 for y in inside if y < middle)  # Zeile 0 ist oben
+    both = min(sides)  # der seitliche Rand steht in beiden Hälften
+    return sides[0] - both, sides[1] - both
+
+
 def hand_share(path):
     """Anteil der Pixel, die nicht das leere Cockpit der Attrappe zeigen."""
     pixels = path.read_bytes()[54:] if path.exists() else b""
@@ -284,8 +301,11 @@ if wanted("grafik"):
     code, text, frames, hands, bad = simulate("grafik", frames=30, SIM_OTHER_GRAPHICS="1")
     check(code == 0 and frames >= 30 and hands == 0 and bad == 0, f"läuft ungestört ohne Hände ({text!r})")
 
-if wanted("kalibrieren"):
-    print("Selbstkalibrierung")
+# Welche Achsen das Spiel für sein Cockpit benutzt, ist ihm überlassen. Für den Fahrer darf das keinen Unterschied machen.
+for part, roll in (("kalibrieren", "0"), ("verdreht", "180")):
+    if not wanted(part):
+        continue
+    print("Selbstkalibrierung" + (", Achsen des Spiels stehen auf dem Kopf" if roll != "0" else ""))
     # Lenkrad und Sensor stehen woanders als eingestellt (rigWheel und rigMount in test_hands.h).
     # Hände aus: Gemessen wird trotzdem, und ohne Grafikkarte liefe es sonst mit 4 Bildern je Sekunde.
     configure("hands_enabled = 0\nhands_mode = 1\nhands_resolution = 256\npad_enabled = 1\n")
@@ -299,8 +319,8 @@ if wanted("kalibrieren"):
     def off(**wanted_values):
         return max(abs(setting(name) - value) for name, value in wanted_values.items())
 
-    app = start(build / "bin" / "VR-Assistent.exe", "--tray", MOCK_NAME="kalibrieren_app")
-    sim = start(tests / "iRacingSim64DX11.exe", 100000, win(out / "kalibrieren.txt"), MOCK_NAME="kalibrieren", SIM_CAR="bmwm4gt3",
+    app = start(build / "bin" / "VR-Assistent.exe", "--tray", MOCK_NAME=part + "_app")
+    sim = start(tests / "iRacingSim64DX11.exe", 100000, win(out / f"{part}.txt"), MOCK_NAME=part, SIM_SPACE_ROLL=roll, SIM_CAR="bmwm4gt3",
                 MOCK_SHOTS=",".join(str(n) for n in range(100, 2000, 300)), SIM_STEER="1", SIM_STOP=win(out / "halt"), LEAP_STEER="1", MOCK_LOOK="1",
                 MOCK_RECENTER=win(out / "zentriert"))
     begin = time.time()
@@ -320,14 +340,16 @@ if wanted("kalibrieren"):
     (out / "halt").write_text("")
     check(sim.wait(60) == 0, "Rennen läuft daneben fehlerfrei")
     stop(app, "VR-Assistent.exe")
-    shots = sorted(out.glob("kalibrieren_[0-9]*.bmp"), key=lambda path: int(path.stem.split("_")[1]))
+    shots = sorted(out.glob(part + "_[0-9]*.bmp"), key=lambda path: int(path.stem.split("_")[1]))
     panel = max((pixel_share(shot, lambda r, g, b: abs(r - 70) < 14 and abs(g - 150) < 14 and b > 235) for shot in shots), default=0)
     check(panel > 0.0005, f"Anleitung ist in der Brille zu sehen ({panel:.2%} des Bildes)")
+    upright, turned = map(sum, zip(*map(bar_side, shots)))
+    check(upright > 3 * turned and upright > 20, f"und steht richtig herum (Balken unten {upright}, oben {turned} Pixel)")
     report = read(app_data / "testfahrt.txt")
-    (out / "kalibrieren_fahrt.txt").write_text(report, encoding="utf-8")
+    (out / f"{part}_fahrt.txt").write_text(report, encoding="utf-8")
     check("Laufzeit: Pimax OpenXR (Test)" in report and "SolarAltitude | Typ 4" in report and "neu zentriert" in report and "UserName" not in report,
           "Protokoll der Fahrt ist vollständig und ohne Namen")
-    check("VERSTOSS" not in read(out / "kalibrieren_laufzeit.log"), "keine Regelverstöße gegen OpenXR")
+    check("VERSTOSS" not in read(out / f"{part}_laufzeit.log"), "keine Regelverstöße gegen OpenXR")
 
 if wanted("verdecken"):
     print("Vom Cockpit verdeckt")

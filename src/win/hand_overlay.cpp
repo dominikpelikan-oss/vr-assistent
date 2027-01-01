@@ -94,9 +94,11 @@ std::optional<Pose> HandOverlay::spacePose(XrTime displayTime, XrSpace space) co
 Pose HandOverlay::gamePose(XrTime displayTime, XrSpace gameSpace) {
     const std::optional<Pose> located = spacePose(displayTime, gameSpace);
     if (!located) return {};
-    const Pose game = *located;
+    const Pose game{upright(located->q), located->p};
     if (!m_loggedSpace) {
-        logLine("Bezugsraum des Spiels bei %.2f %.2f %.2f m", game.p.x, game.p.y, game.p.z);
+        const Quat& q = located->q;
+        logLine("Bezugsraum des Spiels bei %.2f %.2f %.2f m, gedreht %.3f %.3f %.3f %.3f%s", game.p.x, game.p.y, game.p.z, q.x, q.y, q.z, q.w,
+                rotate(q, {0, 1, 0}).y < 0.7f ? ", wird aufgerichtet" : "");
         m_loggedSpace = true;
     }
     return length(game.p) < 0.6f ? game : Pose{};

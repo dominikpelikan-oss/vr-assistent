@@ -97,6 +97,16 @@ inline Vec3 transform(const Pose& t, Vec3 v) { return rotate(t.q, v) + t.p; }
 inline Pose operator*(const Pose& a, const Pose& b) { return {a.q * b.q, transform(a, b.p)}; }
 
 inline Pose inverse(const Pose& t) { return {conjugate(t.q), rotate(conjugate(t.q), -t.p)}; }
+// Dreht ein Bezugssystem in Vierteldrehungen um seine Blickachse, bis seine y-Achse nach oben zeigt.
+// Ein Spiel darf sein Cockpit auch in gekippten Achsen abgeben.
+inline Quat upright(Quat q) {
+    Quat best = q;
+    for (const float quarter : {kPi / 2, kPi, -kPi / 2}) {
+        const Quat turned = q * axisAngle({0, 0, 1}, quarter);
+        if (rotate(turned, {0, 1, 0}).y > rotate(best, {0, 1, 0}).y + 0.01f) best = turned;
+    }
+    return best;
+}
 inline Pose blend(const Pose& a, const Pose& b, float t) { return {blend(a.q, b.q, t), lerp(a.p, b.p, t)}; }
 
 // Affine 3x4-Matrix, zeilenweise abgelegt (direkt als float4[3] im Shader nutzbar).

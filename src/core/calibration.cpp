@@ -256,17 +256,20 @@ bool handsSwapped(std::span<const SteerSample> samples, const MountConfig& mount
     return count > 10 && sum / static_cast<float>(count) < -0.05f;
 }
 
-// Wie weit wurde mit beiden Händen nach links und rechts gelenkt, wie weit der Kopf gedreht?
+// Wie weit wurde nach links und rechts gelenkt, wie weit der Kopf gedreht? Dabei genügt eine Hand:
+// Beim Lenken verdeckt oft eine die andere.
 struct Reach {
     float left = 0, right = 0, yaw = 0, pitch = 0;
-    int count = 0;
+    int count = 0;  // Messungen
+    int both = 0;   // davon mit beiden Händen
 };
 Reach reachOf(std::span<const SteerSample> samples) {
     Reach r;
     float yaw[2] = {9, -9}, pitch[2] = {9, -9};
     for (const SteerSample& s : samples) {
-        if (!s.hands[0].grip || !s.hands[1].grip) continue;
+        if (!s.hands[0].grip && !s.hands[1].grip) continue;
         ++r.count;
+        r.both += s.hands[0].grip && s.hands[1].grip;
         r.left = std::max(r.left, s.steering);
         r.right = std::max(r.right, -s.steering);
         const Vec3 view = rotate(s.head.q, {0, 0, -1});
@@ -304,7 +307,7 @@ RealWheel realWheelFrom(const Pose& pose) {
 uint32_t GripWatch::update(const Hand* hand, float dt) {
     if (!hand) {
         m_lost += dt;
-        if (m_lost > 0.15f) m_closed = false;
+        if (m_lost > 0.4f) m_closed = false;  // so schnell greift niemand um
         return 0;
     }
     m_lost = 0;
@@ -452,7 +455,7 @@ Calibrator::Result Calibrator::update(Config& config, int car, float now) {
     constexpr float kTurn = 0.65f, kYaw = 0.45f, kPitch = 0.28f;
     const auto percent = [](float part) { return static_cast<int>(clampf(part, 0, 1) * 100 + 0.5f); };
     const bool headset = config.mount.type == MountType::Headset;
-    if (m_step == Hint::Grab && reach.count > 10) m_step = Hint::Steer;
+    if (m_step == Hint::Grab && reach.both > 10) m_step = Hint::Steer;
     if (m_step == Hint::Steer) {
         m_progress = percent(0.5f * (std::min(reach.left / kTurn, 1.0f) + std::min(reach.right / kTurn, 1.0f)) * std::min(reach.count / 80.0f, 1.0f));
         if (m_progress >= 100) {
@@ -473,6 +476,15 @@ Calibrator::Result Calibrator::update(Config& config, int car, float now) {
             };
             const RealWheel* known = config.wheel.real.known ? &config.wheel.real : nullptr;
             auto found = calibrate(fresh, config.mount, known, {true, true, config.wheel.steeringReversed});
+            if (!good(found)) {
+                // Verliert der Sensor die Hände oft, zerfällt alles in kurze Stücke. Der Fahrer soll aber nicht umgreifen,
+                // also hält jede Hand vermutlich noch dieselbe Stelle. Stimmt das nicht, passt der Kreis nicht.
+                std::vector<SteerSample> joined(fresh.begin(), fresh.end());
+                for (SteerSample& s : joined) {
+                    for (SteerSample::Side& hand : s.hands) hand.grip = std::min(hand.grip, 1u);
+                }
+                found = calibrate(joined, config.mount, known, {true, true, config.wheel.steeringReversed});
+            }
             // Wer sich nicht umsieht, bekommt wenigstens das Lenkrad. Der Sensor bleibt dann, wie er eingestellt ist.
             if (!good(found) && late) found = calibrate(fresh, config.mount, known, {false, true, config.wheel.steeringReversed});
             if (good(found)) {

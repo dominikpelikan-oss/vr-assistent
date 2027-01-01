@@ -7,6 +7,7 @@
 #include <cwctype>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <vector>
 
 #include "core/ini.h"
@@ -131,6 +132,11 @@ SetupFacts readSetup() {
         facts.iracingDepth = iniNumber(readText(iracingSettings()), kDepthSection, kDepthKey);
     }
     facts.numLock = GetKeyState(VK_NUMLOCK) & 1;
+    std::istringstream layers(installedLayers());
+    for (std::string line; std::getline(layers, line);) {
+        std::transform(line.begin(), line.end(), line.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        facts.ultraleapLayer |= line.starts_with("an ") && line.find("ultraleap") != std::string::npos;
+    }
     return facts;
 }
 

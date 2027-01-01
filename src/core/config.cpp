@@ -251,6 +251,11 @@ Config Config::parse(const std::string& text) {
         if (b.value < 0) b.value = padValueOf(b.label);
     }
     normalizePad(c.pad);
+    // Über den Augen steht kein Lenkrad. Solche Werte stammen aus Versionen, die gekippte Achsen des Spiels nicht kannten.
+    if (c.wheel.real.yMm > 0) c.wheel.real = {};
+    for (WheelPlacement& w : c.wheel.cars) {
+        if (w.yMm > 0) w.enabled = w.found = false;
+    }
     // Nur Lenkräder mit Namen und Form sind zu gebrauchen.
     const auto useless = [](const WheelPlacement& w) { return w.car.empty() || w.grips[0].size() < 2 || w.grips[1].size() < 2; };
     c.wheel.cars.erase(std::remove_if(c.wheel.cars.begin() + kKnownCars, c.wheel.cars.end(), useless), c.wheel.cars.end());

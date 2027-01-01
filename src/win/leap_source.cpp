@@ -192,7 +192,11 @@ HandFrame LeapSource::sample(float predictionMs) {
     if (m_api->getFrameSize(m_connection, target, &size) == kLeapSuccess && size >= sizeof(LeapTrackingEvent)) {
         m_buffer.resize((size + 7) / 8);
         auto* event = reinterpret_cast<LeapTrackingEvent*>(m_buffer.data());
-        if (m_api->interpolateFrame(m_connection, target, event, size) == kLeapSuccess) return convert(*event);
+        if (m_api->interpolateFrame(m_connection, target, event, size) == kLeapSuccess) {
+            // Taucht eine Hand gerade erst wieder auf, kennt der Dienst sie nur in der letzten Messung.
+            const HandFrame frame = convert(*event);
+            return frame.count < m_latest.count && now - m_latestTime < 60'000 ? m_latest : frame;
+        }
     }
     return m_latest;
 }

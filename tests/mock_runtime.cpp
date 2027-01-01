@@ -60,7 +60,11 @@ bool g_session = false, g_running = false;
 ComPtr<ID3D11Device> g_device;
 ComPtr<ID3D11DeviceContext> g_context;
 std::deque<XrSessionState> g_events;
-std::map<uint64_t, XrReferenceSpaceType> g_spaces;
+struct Space {
+    XrReferenceSpaceType type;
+    Pose offset;
+};
+std::map<uint64_t, Space> g_spaces;
 std::map<uint64_t, std::unique_ptr<MockSwapchain>> g_swapchains;
 uint64_t g_nextHandle = 100;
 int g_frames = 0, g_begun = 0, g_waited = 0, g_violations = 0, g_handFrames = 0;
@@ -114,7 +118,8 @@ Pose headAt(XrTime time) {
 }
 Pose spaceToWorld(XrSpace space, XrTime time) {
     const auto it = g_spaces.find(reinterpret_cast<uint64_t>(space));
-    return it != g_spaces.end() && it->second == XR_REFERENCE_SPACE_TYPE_VIEW ? headAt(time) : Pose{};
+    if (it == g_spaces.end()) return {};
+    return it->second.type == XR_REFERENCE_SPACE_TYPE_VIEW ? headAt(time) * it->second.offset : it->second.offset;
 }
 Pose eyeAt(int eye, XrTime time) { return headAt(time) * Pose{{}, {eye == 0 ? -0.032f : 0.032f, 0, 0}}; }
 
@@ -367,7 +372,7 @@ XrResult XRAPI_CALL mockRequestExitSession(XrSession) {
 }
 XrResult XRAPI_CALL mockCreateReferenceSpace(XrSession, const XrReferenceSpaceCreateInfo* info, XrSpace* space) {
     const std::lock_guard lock(g_mutex);
-    g_spaces[++g_nextHandle] = info->referenceSpaceType;
+    g_spaces[++g_nextHandle] = {info->referenceSpaceType, pose(info->poseInReferenceSpace)};
     *space = reinterpret_cast<XrSpace>(g_nextHandle);
     return XR_SUCCESS;
 }

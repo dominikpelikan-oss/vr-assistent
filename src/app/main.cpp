@@ -581,6 +581,9 @@ std::vector<App::Check> App::checks() const {
              missing ? "Einrichten" : "Aktualisieren", Fix::Layer});
     }
 
+    if (m_setup.ultraleapLayer) {
+        add({"Layer von Ultraleap", kWarn, "Ultraleap hat eine eigene OpenXR-Layer eingeschaltet. Mit ihr kann iRacing schwarz bleiben. Der VR-Assistent braucht sie nicht."});
+    }
     if (!m_setup.iracingOpenXr) {
         add({"iRacing in OpenXR", kWarn, "iRacing lief auf diesem Rechner noch nie im OpenXR-Modus. Bitte einmal so starten."});
     } else if (m_setup.iracingDepth == 0) {

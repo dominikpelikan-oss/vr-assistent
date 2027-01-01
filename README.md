@@ -180,6 +180,8 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 | Zwei Paar Hände am Lenkrad | in iRacing unter Options → Graphics die Arme des Fahrers abschalten |
 | Hände flackern oder verschwinden im Rennen, obwohl der Status „aktiv“ meldet | in `Dokumente\iRacing\rendererDX11OpenXR.ini` bei geschlossener Simulation den Wert `DepthLayerExtensionEnabled=0` setzen (Empfehlung von OpenKneeboard für Zusatzbilder). Dann gibt es kein Tiefenbild mehr, das Lenkrad muss von Hand ausgerichtet werden. |
 | Bild in iRacing bleibt schwarz, sobald die Layer eingerichtet ist | iRacing beenden, im Reiter „Hände“ bei **Betrieb der Layer** „Vorsichtig, ohne Tiefenbild“ wählen und iRacing neu starten. Bleibt es schwarz, „Nur laden, nichts anzeigen“ probieren. Danach bitte den Bericht schicken: Er zeigt, bei welchem Schritt es hängt. |
+| Trotzdem schwarz | Die eigene OpenXR-Layer von Ultraleap abschalten. Der VR-Assistent braucht sie nicht, im Reiter „Einrichten“ steht, ob sie an ist. |
+| Die Anleitung steht auf dem Kopf | Bis 0.11.1: iRacing gibt sein Cockpit in gekippten Achsen ab. Ab 0.11.2 richtet das Programm sie auf. Danach mit Strg+Alt+K neu kalibrieren. |
 | Keine Hände im Rennen | Status „Hände in iRacing“ lesen, Einzelheiten stehen im Bericht (Reiter „Einrichten“) |
 
 ## Handschuhe, Ärmel und Schatten

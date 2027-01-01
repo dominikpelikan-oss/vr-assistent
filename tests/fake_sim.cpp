@@ -187,7 +187,9 @@ int main(int argc, char** argv) {
     REQUIRE_XR(api.CreateSession(instance, &sessionInfo, &session));
     XrReferenceSpaceCreateInfo spaceInfo{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
     spaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
-    spaceInfo.poseInReferenceSpace = toXr({});
+    // SIM_SPACE_ROLL: Das Spiel zählt in Achsen, die um so viel Grad zur Seite gekippt sind.
+    const char* roll = std::getenv("SIM_SPACE_ROLL");
+    spaceInfo.poseInReferenceSpace = toXr({axisAngle({0, 0, 1}, radians(static_cast<float>(roll ? std::atof(roll) : 0))), {}});
     XrSpace space;
     REQUIRE_XR(api.CreateReferenceSpace(session, &spaceInfo, &space));
     {
