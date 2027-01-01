@@ -5,7 +5,8 @@ Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine H�
 - **Hauptmenü:** Sobald iRacing offen ist, erscheint sein Fenster als Leinwand in der Brille. Bedient wird es mit der normalen Maus, der Mauszeiger ist im Bild zu sehen.
 - **Rennen:** Startet die Simulation, gibt das Programm die Brille frei. iRacing lädt dann eine kleine OpenXR-Layer, die den Sensor selbst ausliest und die Hände zeichnet. Garage, Optionen und Replay zeigt iRacing ohnehin selbst in der Brille.
 - **Kalibrierung:** Du lenkst nach links und rechts und siehst dich um. Daraus errechnet das Programm, wo dein Lenkrad steht und wie der Sensor sitzt, und stellt beim Fahren laufend nach.
-- **Am Lenkrad:** Im BMW M4 GT3 und im Dallara P217 greifen die Hände das Lenkrad und ziehen beim Schalten die Wippen, auch wenn der Sensor sie gerade nicht sieht.
+- **Am Lenkrad:** Die Hände greifen das Lenkrad und ziehen beim Schalten die Wippen, auch wenn der Sensor sie gerade nicht sieht. Wo das Lenkrad im Spiel steht, findet das Programm in jedem Auto selbst.
+- **Im Cockpit:** Lenkrad, Armaturen und alles andere im Auto verdecken die Hände so, wie sie dort liegen.
 - **Licht:** Die Handschuhe folgen Sonnenstand, Wolken und Regen im Spiel, nachts sind sie dunkel.
 - **Buttonbox:** Auf Wunsch erscheint dein externes Nummernpad im Cockpit. Funktionen lassen sich per Maus tauschen, neue kommen aus einer Liste oder von dir.
 - **Danach:** Nach dem Rennen kommt das Hauptmenü von allein zurück in die Brille. Dafür bleibt das Programm im Infobereich, greift im Rennen aber weder auf Brille noch Sensor zu.
@@ -45,11 +46,23 @@ Nach etwa 15 Sekunden ist alles bestimmt: Ort und Neigung deines Lenkrads, Lage 
 
 Beim Fahren stellt das Programm laufend nach, etwa wenn du neu zentrierst oder die Brille verrutscht. Beides lässt sich im Reiter **Lenkrad** abschalten. Von Hand geht es weiterhin im Reiter **Sensor**.
 
-## Lenkrad im Spiel ausrichten
+## Lenkrad im Spiel
 
-Für den **BMW M4 GT3** und den **Dallara P217 (LMP2)** kennt das Programm die Form des Lenkrads. Greifst du zu, legen sich die Finger um den Griff, drehen sich mit dem Lenkrad mit, und alles hinter dem Lenkrad ist verdeckt. Welches Auto du fährst und wie weit das Lenkrad eingeschlagen ist, liest die Layer aus der offiziellen iRacing-Telemetrie.
+iRacing gibt zu jedem Bild ein Tiefenbild an die Brille weiter: wie weit jeder Bildpunkt entfernt ist. Das nutzt das Programm in jedem Auto:
 
-Wo das Lenkrad im Cockpit steht, verrät iRacing nicht. Nach der ersten Kalibrierung legt das Programm den Umriss deshalb dorthin, wo dein echtes Lenkrad steht, und zeigt ihn zum Prüfen. Liegt er auf dem Lenkrad im Spiel, genügt Strg+Alt+L. In anderen Autos oder wenn er daneben liegt:
+- **Verdecken:** Was im Cockpit vor der Hand liegt, verdeckt sie, was dahinter liegt, nicht.
+- **Lenkrad finden:** Steht das Auto und lenkst du mindestens eine Achteldrehung hin und her, sucht das Programm, was sich dabei mitdreht. Daraus bestimmt es Ort, Neigung und Griffe des Lenkrads und merkt sie sich für dieses Auto. Beim ersten Mal erledigt sich das beim Kalibrieren nebenbei.
+
+Greifst du zu, legen sich die Finger um den Griff und drehen sich mit dem Lenkrad mit. Welches Auto du fährst und wie weit das Lenkrad eingeschlagen ist, liest die Layer aus der offiziellen iRacing-Telemetrie. Der Reiter **Einrichten** zeigt, ob das Tiefenbild ankommt und in welchen Autos das Lenkrad schon gefunden ist. Gut zu wissen:
+
+- Steht dein echtes Lenkrad woanders als das virtuelle, gleicht die Kalibrierung bis zu 45 cm aus. Ohne sie greift die Hand nur bis etwa 9 cm Abstand zu.
+- Offene Hände und gestreckte Finger bleiben so, wie der Sensor sie misst.
+- Nach einer geänderten Sitzposition in iRacing steht das Lenkrad woanders: im Reiter **Lenkrad** auf **Gefundenes verwerfen** klicken und im Stand noch einmal lenken.
+- Für den **BMW M4 GT3** und den **Dallara P217 (LMP2)** ist die genaue Form hinterlegt, auch die der Schaltwippen. In anderen Autos ist die Lage der Wippen angenommen.
+
+### Von Hand ausrichten
+
+Nur nötig, wenn iRacing kein Tiefenbild abgibt oder die Suche danebenliegt. Ohne Tiefenbild verdecken nur die Lenkräder von BMW M4 GT3 und Dallara P217 die Hände, in anderen Autos liegen sie immer davor.
 
 1. Ins Auto setzen und die Sicht wie gewohnt zentrieren.
 2. **Strg+Alt+L** drücken. Ein grüner Umriss des Lenkrads erscheint.
@@ -64,12 +77,7 @@ Wo das Lenkrad im Cockpit steht, verrät iRacing nicht. Nach der ersten Kalibrie
 
 4. Lenkrad drehen: Der Umriss muss mitdrehen. Dann Strg+Alt+L drücken, fertig.
 
-Alle Werte stehen auch im Reiter **Lenkrad**, samt Vorschau. Gut zu wissen:
-
-- Steht dein echtes Lenkrad woanders als das virtuelle, gleicht die Kalibrierung bis zu 45 cm aus. Ohne sie greift die Hand nur bis etwa 9 cm Abstand zu.
-- Offene Hände und gestreckte Finger bleiben so, wie der Sensor sie misst.
-- Das BMW-Lenkrad ist nach einem Foto vermessen, das des P217 nach Bildern aus dem iRacing-Handbuch geschätzt. Kleine Abweichungen gleicht „Größe“ aus.
-- In allen anderen Autos erscheinen die Hände wie gemessen und liegen vor dem Lenkrad. Verliert der Sensor sie dort, blenden sie aus.
+Alle Werte stehen auch im Reiter **Lenkrad**, samt Vorschau.
 
 ### Wenn der Sensor eine Hand verliert
 
@@ -131,7 +139,7 @@ Ohne Sensor geht es mit denselben Tasten wie beim Lenkrad oder mit den Reglern i
 | Strg+Alt+D | zwischen iRacing-Fenster und ganzem Bildschirm wechseln |
 | Strg+Alt+H | Hände ein- und ausblenden, auch im Rennen |
 | Strg+Alt+K | im Rennen: Kalibrieren durch Lenken beginnen oder abbrechen |
-| Strg+Alt+L | im Auto: Umriss zum Ausrichten des Lenkrads ein- und ausblenden |
+| Strg+Alt+L | im Auto: Lenkrad von Hand ausrichten, Umriss ein- und ausblenden |
 | Strg+Alt+N | Buttonbox ein- und ausblenden |
 | Strg+Alt+B | im Rennen: Buttonbox ausrichten |
 | Strg+Alt+V | Bild in der Brille zeigen oder Brille für andere Programme freigeben |
@@ -149,13 +157,15 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 | Kalibrierung gelingt nicht | Der Sensor muss beide Hände sehen: beim Lenken zum Lenkrad schauen, nicht umgreifen |
 | Hände erscheinen doppelt | unter „Hände“ auf „Flach“ umstellen |
 | Hände sind seitenverkehrt oder stehen auf dem Kopf | kalibrieren (Strg+Alt+K) oder unter „Sensor“ „um 180° gedreht montiert“ umschalten |
-| Hände liegen immer vor dem Lenkrad | Lenkrad ausrichten (siehe oben); in anderen Autos normal, „Deckkraft“ senken hilft |
-| Hand greift neben das Lenkrad oder Teile der Hand fehlen | kalibrieren (Strg+Alt+K), danach das Lenkrad im Spiel ausrichten (Strg+Alt+L) |
+| Hände liegen immer vor dem Lenkrad | Im Reiter „Einrichten“ steht bei „iRacing in OpenXR“, ob das Tiefenbild ankommt. Ohne Tiefenbild das Lenkrad von Hand ausrichten, in anderen Autos hilft nur weniger „Deckkraft“. |
+| Teile der Hand fehlen ohne Grund | im Reiter „Hände“ „Vom Cockpit verdecken lassen“ abschalten und bitte den Bericht schicken |
+| Lenkrad wird nicht gefunden | Das Auto muss stehen, und das Lenkrad im Spiel muss sich mitdrehen. Langsam und weit genug lenken, etwa eine Achteldrehung je Seite |
+| Hand greift neben das Lenkrad | kalibrieren (Strg+Alt+K), danach im Reiter „Lenkrad“ „Gefundenes verwerfen“ und im Stand noch einmal lenken |
 | Hände bewegen sich am Lenkrad nicht mehr | Der Sensor sieht sie nicht. Im Programm steht unter „Hände in iRacing“, wie viele er gerade erkennt. |
 | Getauschte oder neue Funktionen wirken nicht | Läuft der VR-Assistent? iRacing und er müssen mit denselben Rechten laufen, also beide nicht „als Administrator“. |
 | Buttonbox ist nicht zu sehen | im Reiter „Buttonbox“ einschalten, dann rechts unten neben dem Lenkrad suchen oder neu ausrichten |
 | Zwei Paar Hände am Lenkrad | in iRacing unter Options → Graphics die Arme des Fahrers abschalten |
-| Hände flackern oder verschwinden im Rennen, obwohl der Status „aktiv“ meldet | in `Dokumente\iRacing\rendererDX11OpenXR.ini` den Wert `DepthLayerExtensionEnabled=0` setzen (Empfehlung von OpenKneeboard für Zusatzbilder) |
+| Hände flackern oder verschwinden im Rennen, obwohl der Status „aktiv“ meldet | in `Dokumente\iRacing\rendererDX11OpenXR.ini` bei geschlossener Simulation den Wert `DepthLayerExtensionEnabled=0` setzen (Empfehlung von OpenKneeboard für Zusatzbilder). Dann gibt es kein Tiefenbild mehr, das Lenkrad muss von Hand ausgerichtet werden. |
 | Keine Hände im Rennen | Status „Hände in iRacing“ lesen, Einzelheiten stehen im Bericht (Reiter „Einrichten“) |
 
 ## Handschuhe
@@ -176,13 +186,13 @@ ctest --test-dir build -C Release
 
 | Ordner | Inhalt |
 |---|---|
-| `src/core` | Mathematik, Handmodell, Lenkräder, Greifen und Schalten, Selbstkalibrierung, Licht, Nummernpad, Telemetrie, Einstellungen (plattformunabhängig, unter Linux testbar) |
+| `src/core` | Mathematik, Handmodell, Lenkräder, Greifen und Schalten, Lenkradsuche, Selbstkalibrierung, Licht, Nummernpad, Telemetrie, Einstellungen (plattformunabhängig, unter Linux testbar) |
 | `src/win` | Ultraleap-Anbindung, Direct3D-Renderer, OpenXR-Bausteine, genutzt von Programm und Layer |
 | `src/layer` | OpenXR-Layer für iRacing |
 | `src/app` | Programm: Menü-Sitzung, Fensteraufnahme, Oberfläche |
 | `tools` | erzeugt die Handschuh-Texturen (`res/glove_textures.bin`) aus den Materialscans |
 | `tests` | Kern-Tests sowie nachgebaute Laufzeit, Sensor und iRacing-Attrappe |
 
-`hand_preview <Ordner>` zeichnet die Handschuhe aus mehreren Blickwinkeln, bei verschiedenem Licht und an beiden Lenkrädern sowie Buttonbox und Anleitungstafel, ganz ohne Brille und Sensor.
+`hand_preview <Ordner>` zeichnet die Handschuhe aus mehreren Blickwinkeln, bei verschiedenem Licht und an beiden hinterlegten Lenkrädern sowie Buttonbox und Anleitungstafel, ganz ohne Brille und Sensor.
 
 `tests/e2e.py <Build> <Ausgabe> [Abschnitt ...]` spielt den ganzen Ablauf durch oder nur einzelne Abschnitte. Das Skript verändert Registry und Programmordner und gehört deshalb nur auf Wegwerf-Systeme. GitHub Actions führt es bei jedem Push aus und legt das fertige Programm als Artefakt `VR-Assistent` ab.

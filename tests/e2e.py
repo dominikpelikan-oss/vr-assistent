@@ -292,6 +292,56 @@ if wanted("kalibrieren"):
           "Protokoll der Fahrt ist vollständig und ohne Namen")
     check("VERSTOSS" not in read(out / "kalibrieren_laufzeit.log"), "keine Regelverstöße gegen OpenXR")
 
+if wanted("verdecken"):
+    print("Vom Cockpit verdeckt")
+    # Die Attrappe zeichnet ihr Lenkrad (gameWheel in test_hands.h) und gibt die Tiefe dazu ab. Sie muss die
+    # abgelegten Hände genauso verdecken wie das nachgebaute Lenkrad an derselben Stelle.
+    here = config + "".join(f"wheel_bmwm4gt3_{k} = {v}\n" for k, v in {"x_mm": -15, "y_mm": -285, "z_mm": -500, "tilt_deg": 22}.items())
+    runs = {"modell": ("hands_game_depth = 0\n", "bmwm4gt3", {}), "tiefe": ("", "bmwm4gt3", {}), "kopie": ("", "bmwm4gt3", {"MOCK_DEPTH_COPY": "1"}),
+            "fremd_ohne": ("hands_game_depth = 0\n", "ferrari296gt3", {}), "fremd_mit": ("", "ferrari296gt3", {})}
+    shots = {}
+    for name, (extra, car, env) in runs.items():
+        configure(here + extra)
+        # Abgelegte Hände brauchen einen Moment, bis sie ganz ruhig liegen.
+        lose, last = ({"SIM_LOSE": "15"}, 70) if car == "bmwm4gt3" else ({}, 40)
+        code, text, frames, hands, bad = simulate("verdecken_" + name, frames=last + 2, shots=str(last), LEAP_STILL="1", SIM_LOADING_MS="3000", SIM_CAR=car, SIM_DEPTH="1",
+                                                  MOCK_STILL="1", **lose, **env)
+        shots[name] = out / f"verdecken_{name}_{last}.bmp"
+        check(code == 0 and bad == 0 and hands > 20, f"{name}: keine Fehler, Hände in {hands} von {frames} Bildern")
+    log = read(app_data / "layer.log")
+    check("Tiefenbild des Spiels ist brauchbar" in log, "Tiefenbild wird erkannt und geprüft")
+    compare = lambda one, two: max(difference(shots[one], shots[two], side) for side in (0, 1))
+    check(compare("tiefe", "kopie") < 0.0001, f"auch über eine Kopie gleich ({compare('tiefe', 'kopie'):.3%} verändert)")
+    check(compare("tiefe", "modell") < 0.002, f"verdeckt wie das nachgebaute Lenkrad ({compare('tiefe', 'modell'):.3%} verändert)")
+    # Dort verschwinden nur Daumen und Fingerteile hinter dem Kranz. Gleiche Szenen unterscheiden sich um höchstens 0,005 %.
+    check(compare("fremd_mit", "fremd_ohne") > 0.0005, f"verdeckt auch in einem fremden Auto ({compare('fremd_mit', 'fremd_ohne'):.3%} verändert)")
+
+if wanted("finden"):
+    print("Lenkrad im Spiel finden")
+
+    def setting(name):
+        found = re.search(rf"^{name} = (-?[\d.]+)", read(app_data / "config.ini"), re.M)
+        return float(found.group(1)) if found else 0.0
+
+    for name, car, key, radius in (("unbekanntes Auto", "ferrari296gt3", "wheel_other1_", 16), ("BMW M4 GT3", "bmwm4gt3", "wheel_bmwm4gt3_", 15)):
+        configure("hands_enabled = 0\nhands_mode = 1\nhands_resolution = 256\nreal_wheel_known = 1\n")
+        (out / "halt").unlink(missing_ok=True)
+        app = start(build / "bin" / "VR-Assistent.exe", "--tray", MOCK_NAME="finden_app")
+        sim = start(tests / "iRacingSim64DX11.exe", 100000, win(out / "finden.txt"), MOCK_NAME="finden", SIM_CAR=car, SIM_STEER="1", SIM_DEPTH="1",
+                    SIM_STOP=win(out / "halt"), LEAP_STEER="1", MOCK_LOOK="1")
+        begin = time.time()
+        check(wait_for(lambda: setting(key + "found") == 1, 60), f"{name}: gelingt im stehenden Auto von selbst")
+        print(f"          nach {time.time() - begin:.0f} s")
+        place = max(abs(setting(key + k) - v) for k, v in {"x_mm": -15, "y_mm": -285, "z_mm": -500}.items())
+        angle = max(abs(setting(key + "tilt_deg") - 22), abs(setting(key + "yaw_deg")))
+        check(place < 8 and angle < 1.5, f"Lage stimmt (höchstens {place:.0f} mm und {angle:.1f}° daneben)")
+        thick = setting(key + "grip_radius_mm")
+        check(abs(thick - radius) < 3, f"Griff stimmt ({thick * 2:.0f} statt {radius * 2} mm dick)")
+        (out / "halt").write_text("")
+        check(sim.wait(60) == 0, "Rennen läuft daneben fehlerfrei")
+        stop(app, "VR-Assistent.exe")
+        check("VERSTOSS" not in read(out / "finden_laufzeit.log"), "keine Regelverstöße gegen OpenXR")
+
 if wanted("fremd"):
     print("Fremdes OpenXR-Programm")
     configure(base)

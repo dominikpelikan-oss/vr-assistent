@@ -146,7 +146,7 @@ int64_t newestRecord(std::span<const uint8_t> memory) {
 
 TelemetryLayout readTelemetryLayout(std::span<const uint8_t> memory) {
     TelemetryLayout layout;
-    layout.car = carFromPath(valueAfter(playerEntry(sessionInfo(memory)), "CarPath:", 0));
+    layout.car = std::string(valueAfter(playerEntry(sessionInfo(memory)), "CarPath:", 0));
     forEachVariable(memory, [&layout](const char* name, int32_t type, int32_t offset, int64_t) {
         for (size_t i = 0; i < std::size(kFieldNames); ++i) {
             if (!std::strcmp(name, kFieldNames[i])) layout.fields[i] = {offset, type};

@@ -17,12 +17,13 @@ namespace vra {
 
 // Was die Layer über das Lenkrad im Spiel weiß.
 struct WheelInput {
-    int car = -1;  // -1: kein bekanntes Lenkrad oder nicht im Auto, Hände erscheinen wie gemessen
+    int car = -1;  // Nummer in WheelConfig::cars; -1: unbekannt oder nicht im Auto, Hände erscheinen wie gemessen
     bool driving = false;  // im Auto, egal in welchem
     float steering = 0;
     int gear = 0;
     XrSpace space = XR_NULL_HANDLE;  // Bezugsraum, in dem das Spiel sein Bild abgibt
     SceneLight light;  // im Bezugssystem des Spiels
+    const GameDepth* depth = nullptr;  // Tiefenbild des Spiels, falls nutzbar
 };
 
 class HandOverlay {
@@ -43,6 +44,8 @@ public:
     // Lage des Spiel-Bezugsraums in space(). Zentriert das Spiel die Sicht neu, verschiebt es ihn,
     // und das Cockpit wandert mit. Liegt er dagegen weit weg (Ursprung am Boden), zählt die Sitzposition.
     Pose gamePose(XrTime displayTime, XrSpace gameSpace);
+    // Dasselbe ohne diese Ausnahme, zum Umrechnen von Ansichten.
+    std::optional<Pose> spacePose(XrTime displayTime, XrSpace space) const;
     XrSpace space() const { return m_local; }
     // Spitze des Zeigefingers, der am ehesten gerade nahe expected etwas drückt.
     std::optional<Vec3> pointingFinger(Vec3 expected) const;
@@ -74,7 +77,7 @@ private:
     std::optional<LocatedWheel> locateWheel(XrTime displayTime, const Config& config, const WheelInput& input);
     // Zeichnet ein Fenster je Auge und hängt es als Ebene an.
     bool submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Swapchain (&images)[2],
-                const Vec3 (&eyes)[2], const HandConfig& style, float alpha, const WheelView* wheel, const SceneLight& light,
+                const Vec3 (&eyes)[2], const HandConfig& style, float alpha, const WheelView* wheel, const WheelInput& input, const SceneLight& light,
                 std::vector<XrCompositionLayerQuad>& layers);
     bool locate(XrTime displayTime, float predictionMs, Vec3 (&eyes)[2], Pose& headAtSample);
     void watchHead(const Pose& head, float dt);
@@ -90,7 +93,7 @@ private:
     ShiftWatch m_shifts;
     bool m_sensorReady = false;  // Der Sensor lief in dieser Sitzung schon.
     Swapchain m_outline[2];  // Umriss des Lenkrads beim Ausrichten
-    int m_loggedCar = -1;
+    std::string m_loggedCar;
     bool m_loggedSpace = false;
     XrTime m_lastTime = 0;
     Pose m_correction, m_head;

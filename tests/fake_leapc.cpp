@@ -38,6 +38,8 @@ LeapVector mm(Vec3 v) { return {v.x * 1000, v.y * 1000, v.z * 1000}; }
 
 // LEAP_STEER: Fahrt zum Kalibrieren an einem Rig, das nicht zu den Einstellungen passt.
 bool g_steer = GetEnvironmentVariableA("LEAP_STEER", nullptr, 0) != 0;
+// LEAP_STILL: Die Hände bewegen sich nicht, damit sich Bilder verschiedener Läufe vergleichen lassen.
+bool g_still = GetEnvironmentVariableA("LEAP_STILL", nullptr, 0) != 0;
 
 Packet makePacket(int64_t time) {
     const double seconds = static_cast<double>(time) * 1e-6;
@@ -49,7 +51,7 @@ Packet makePacket(int64_t time) {
     Packet p{};
     for (int i = 0; i < 2; ++i) {
         const Hand h = transformHand(toSensor, g_steer ? transformHand(turned, test::handAtWheel(test::curled(-0.62f, -0.25f), i == 0, 0, {0, 0, 0}))
-                                                       : wheelHand(i == 0, seconds));
+                                                       : wheelHand(i == 0, g_still ? 0 : seconds));
         LeapHand& out = p.hands[i];
         out.id = 10 + i;
         out.type = i;

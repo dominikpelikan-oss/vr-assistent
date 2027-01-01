@@ -1,5 +1,7 @@
 #include "core/light.h"
 
+#include "core/wheel.h"
+
 namespace vra {
 namespace {
 
@@ -52,7 +54,7 @@ SceneLight SunLight::update(const CarState& car, bool steeringReversed, float dt
         m_clockwise = clampf(m_clockwise - turned * car.steering * (steeringReversed ? -1.0f : 1.0f), -0.5f, 0.5f);
     }
     const float heading = m_clockwise < -0.02f ? -scene.heading : scene.heading;
-    const SceneLight next = sceneLight(scene.sunAltitude, scene.sunAzimuth, heading, scene.skies, scene.rain, car.car >= 0);
+    const SceneLight next = sceneLight(scene.sunAltitude, scene.sunAzimuth, heading, scene.skies, scene.rain, carFromPath(car.car) >= 0);
     const float t = m_known ? 1 - std::exp(-dt / 0.25f) : 1;
     m_light.toSun = normalizeOr(lerp(m_light.toSun, next.toSun, t), next.toSun);
     m_light.sun = lerp(m_light.sun, next.sun, t);

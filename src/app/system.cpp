@@ -163,13 +163,15 @@ std::optional<LayerStatus> readLayerStatus(DWORD processId) {
             result->state = status.state;
             result->leapState = status.leapState;
             result->visibleHands = status.visibleHands;
-            result->car = status.car;
             result->tapCount = status.tapCount;
             std::memcpy(result->taps, status.taps, sizeof(status.taps));
             result->driving = status.driving;
             result->speed = status.speed;
             result->sampleCount = status.sampleCount;
             std::memcpy(result->samples, status.samples, sizeof(status.samples));
+            result->depth = status.depth;
+            std::memcpy(result->car, status.car, sizeof(status.car));
+            result->car[sizeof(result->car) - 1] = 0;
         }
         UnmapViewOfFile(view);
     }
@@ -177,19 +179,58 @@ std::optional<LayerStatus> readLayerStatus(DWORD processId) {
     return result;
 }
 
-void sendHint(DWORD processId, int hint, int progress) {
+namespace {
+
+// Schreibt in den Teil der Statusmeldung, der dem Programm gehört.
+template <class Fn>
+void tellLayer(DWORD processId, Fn&& fn) {
     const HANDLE mapping = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, kLayerStatusMapping);
     if (!mapping) return;
     if (void* view = MapViewOfFile(mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(LayerStatus))) {
         auto& status = *static_cast<LayerStatus*>(view);
-        if (status.version == kLayerStatusVersion && status.processId == processId) {
-            status.hintProgress = progress;
-            status.hintTick = GetTickCount();
-            status.hint = hint;
-        }
+        if (status.version == kLayerStatusVersion && status.processId == processId) fn(status);
         UnmapViewOfFile(view);
     }
     CloseHandle(mapping);
+}
+
+}  // namespace
+
+void sendHint(DWORD processId, int hint, int progress) {
+    tellLayer(processId, [&](LayerStatus& status) {
+        status.hintProgress = progress;
+        status.hintTick = GetTickCount();
+        status.hint = hint;
+    });
+}
+
+std::vector<DepthImage> fetchDepth(DWORD processId, uint32_t& seen) {
+    std::vector<DepthImage> out;
+    tellLayer(processId, [](LayerStatus& status) { status.depthTick = GetTickCount(); });
+    const HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, kLayerDepthMapping);
+    if (!mapping) return out;
+    if (const void* view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(LayerDepth))) {
+        const auto& depth = *static_cast<const LayerDepth*>(view);
+        const uint32_t count = depth.count;
+        if (count < seen) seen = 0;  // iRacing wurde neu gestartet
+        for (uint32_t n = std::max(seen, count > kLayerDepthImages ? count - kLayerDepthImages : 0); depth.version == kLayerStatusVersion && n < count; ++n) {
+            const LayerDepth::Image& in = depth.images[n % kLayerDepthImages];
+            DepthImage image;
+            image.size = kLayerDepthSize;
+            image.eye = {{in.eye[0], in.eye[1], in.eye[2], in.eye[3]}, {in.eye[4], in.eye[5], in.eye[6]}};
+            image.left = in.edges[0], image.right = in.edges[1], image.up = in.edges[2], image.down = in.edges[3];
+            image.steering = in.steering;
+            image.steeringSpeed = in.steeringSpeed;
+            image.z.resize(std::size(in.z));
+            for (size_t i = 0; i < image.z.size(); ++i) image.z[i] = static_cast<float>(in.z[i]) * 1e-4f;
+            MemoryBarrier();
+            if (depth.count - n < kLayerDepthImages) out.push_back(std::move(image));  // sonst inzwischen überschrieben
+        }
+        seen = count;
+        UnmapViewOfFile(view);
+    }
+    CloseHandle(mapping);
+    return out;
 }
 
 bool autostartEnabled() {

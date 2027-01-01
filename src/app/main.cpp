@@ -96,11 +96,15 @@ private:
     void collectTaps();
     void calibrate();
     void startCalibration(bool on);
+    void searchWheel();
+    void useWheel(const FoundWheel& found);
     void writeReport();
     Placement& alignedPlacement() {
         return m_config.pad.align ? static_cast<Placement&>(m_config.pad.place) : m_config.wheel.cars[m_wheelCar];
     }
-    int drivenCar() const { return m_iracing.simulation && m_layerStatus ? m_layerStatus->car : -1; }
+    std::string drivenName() const { return m_iracing.simulation && m_layerStatus ? m_layerStatus->car : ""; }
+    int drivenCar() const { return m_config.wheel.indexOf(drivenName()); }  // -1: nicht im Auto oder Lenkrad unbekannt
+    DepthState depthState() const { return m_iracing.simulation && m_layerStatus ? static_cast<DepthState>(m_layerStatus->depth) : DepthState::None; }
     void statusLine(const char* label, const ImVec4& color, const std::string& text);
     void changeLayer(const wchar_t* argument);
     void changed();
@@ -138,7 +142,7 @@ private:
     // Punkte im Reiter "Einrichten", sortiert wie dort.
     enum class Fix { None, Layer, Runtime, LeapService, Depth, Arms, Calibrate, Outline, NumLock };
     struct Check {
-        const char* name;
+        std::string name;
         ImVec4 color;
         std::string text;
         const char* button = nullptr;
@@ -159,6 +163,19 @@ private:
     bool m_offered = false;   // in diesem Rennen schon von selbst begonnen
     bool m_confirm = false;   // Der Umriss wurde von der Kalibrierung gesetzt und soll geprüft werden
     Hint m_hint = Hint::None; // steht gerade in der Brille
+
+    // Suche nach dem Lenkrad im Spiel, siehe wheel_finder.h.
+    WheelFinder m_finder;
+    std::string m_finderCar;      // für dieses Auto
+    uint32_t m_depthSeen = 0;
+    struct Search {
+        std::optional<FoundWheel> found;
+        std::string log;
+    };
+    std::future<Search> m_search;
+    Clock::time_point m_nextSearch{};
+    int m_searchFails = 0;
+    bool m_wheelFound = false;    // in diesem Rennen schon gelungen
 
     HandRenderer m_previewRenderer;
     bool m_previewOk = false;
@@ -229,6 +246,7 @@ void App::watch() {
     if (before && !m_iracing.simulation && m_config.wheel.outline) setOutline(false);
     if (before && !m_iracing.simulation && m_config.pad.align) setPadAlign(false);
     collectTaps();
+    searchWheel();
     calibrate();
     m_padKeys.update(m_config.pad, m_iracing.simulation);
     if (!m_iracing.simulation && IsWindowVisible(m_window) && Clock::now() >= m_nextSetup) {
@@ -331,7 +349,7 @@ void App::calibrate() {
         m_offered = true;
     }
     const Hint before = m_guide.hint();
-    const Calibrator::Result result = m_guide.update(m_config, s.car, now);
+    const Calibrator::Result result = m_guide.update(m_config, drivenCar(), now);
     if (m_guide.hint() != before && (m_guide.hint() == Hint::Done || m_guide.hint() == Hint::Failed)) {
         const RealWheel& w = m_config.wheel.real;
         logLine("Kalibrierung %s: Lenkrad %.0f %.0f %.0f mm, Neigung %.1f, Drehung %.1f; Sensor %.0f %.0f %.0f mm, %.1f %.1f %.1f%s%s",
@@ -343,7 +361,8 @@ void App::calibrate() {
     }
     if (result.changed || moved) changed();
     constexpr float kRolling = 3;  // m/s
-    if (result.aligned && s.speed < kRolling) {
+    // Findet das Programm das Lenkrad im Spiel selbst, braucht niemand den Umriss zu prüfen.
+    if (result.aligned && s.speed < kRolling && !(m_config.wheel.find && depthState() == DepthState::Ready)) {
         setOutline(true);
         m_confirm = true;
     }
@@ -355,6 +374,74 @@ void App::calibrate() {
     if (wanted == Hint::None && m_confirm) wanted = Hint::Outline;
     if (wanted != Hint::None || m_hint != Hint::None) sendHint(m_iracing.simulation, static_cast<int>(wanted), m_guide.progress());
     m_hint = wanted;
+}
+
+// Sucht das Lenkrad im Tiefenbild des Spiels, solange das Auto steht und gelenkt wird.
+void App::searchWheel() {
+    const std::string car = drivenName();
+    if (car != m_finderCar) {
+        m_finder.clear();
+        m_finderCar = car;
+        m_searchFails = 0;
+        m_wheelFound = false;
+        m_nextSearch = {};
+    }
+    if (m_search.valid()) {
+        if (m_search.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        const Search result = m_search.get();
+        logLine("%s", result.log.c_str());
+        if (car != m_finderCar || car.empty()) return;
+        if (result.found) {
+            useWheel(*result.found);
+        } else {
+            ++m_searchFails;
+        }
+        // Danach ab und zu nachsehen, falls der Sitz verstellt wurde.
+        m_nextSearch = Clock::now() + std::chrono::seconds(result.found ? 60 : m_searchFails < 4 ? 2 : 120);
+        return;
+    }
+    if (car.empty() || !m_config.wheel.find || depthState() != DepthState::Ready || m_layerStatus->speed > 1 || m_config.wheel.outline ||
+        Clock::now() < m_nextSearch) {
+        return;
+    }
+    for (DepthImage& image : fetchDepth(m_iracing.simulation, m_depthSeen)) m_finder.add(std::move(image));
+    if (!m_finder.ready()) return;
+    m_search = std::async(std::launch::async, [finder = std::make_shared<WheelFinder>(std::move(m_finder))] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        Search search;
+        search.found = findWheel(finder->images(), &search.log);
+        return search;
+    });
+    m_finder.clear();
+}
+
+void App::useWheel(const FoundWheel& found) {
+    m_wheelFound = true;
+    int car = drivenCar();
+    const bool known = car >= 0 && m_config.wheel.cars[car].found;
+    if (car < 0) {
+        if (!found.grips) return;  // Lage ohne Form nützt nur bei Lenkrädern, die das Programm kennt
+        auto& cars = m_config.wheel.cars;
+        if (static_cast<int>(cars.size()) >= kMaxCars) cars.erase(cars.begin() + kKnownCars);
+        cars.emplace_back().car = m_finderCar;
+        car = static_cast<int>(cars.size()) - 1;
+    }
+    WheelPlacement& w = m_config.wheel.cars[car];
+    const WheelPlacement& n = found.place;
+    m_config.wheel.steeringReversed = found.steeringReversed;
+    const float moved = length(Vec3{n.xMm, n.yMm, n.zMm} - Vec3{w.xMm, w.yMm, w.zMm}), tilted = std::fabs(n.tiltDeg - w.tiltDeg) + std::fabs(n.yawDeg - w.yawDeg);
+    if (known && moved < 3 && tilted < 1) return;  // wie gehabt, kein Grund zu wackeln
+    const bool enabled = !known || w.enabled;
+    const std::string name = w.car;
+    const float size = found.grips ? 100 : w.sizePercent;
+    w = n;
+    w.car = name;
+    w.enabled = enabled;
+    w.sizePercent = size;
+    completeShape(w);
+    logLine("Lenkrad im Spiel gefunden: %s, %.0f %.0f %.0f mm, Neigung %.1f, Drehung %.1f", w.car.c_str(), w.xMm, w.yMm, w.zMm, w.tiltDeg, w.yawDeg);
+    m_wheelCar = car;
+    changed();
 }
 
 void App::startCalibration(bool on) {
@@ -492,10 +579,12 @@ std::vector<App::Check> App::checks() const {
     if (!m_setup.iracingOpenXr) {
         add({"iRacing in OpenXR", kWarn, "iRacing lief auf diesem Rechner noch nie im OpenXR-Modus. Bitte einmal so starten."});
     } else if (m_setup.iracingDepth == 0) {
-        add({"iRacing in OpenXR", kIdle, "iRacing gibt sein Tiefenbild nicht weiter. Für die Testfahrt ist es besser an: Das Protokoll zeigt dann, ob es sich für die Hände nutzen lässt.",
+        add({"iRacing in OpenXR", kWarn, "iRacing gibt sein Tiefenbild nicht weiter. Mit ihm findet das Programm das Lenkrad selbst, und das Cockpit verdeckt die Hände in jedem Auto.",
              "Einschalten", Fix::Depth});
     } else {
-        add({"iRacing in OpenXR", kGood, "wurde schon benutzt"});
+        const char* const text[] = {"wurde schon benutzt", "Das Tiefenbild von iRacing ist nicht lesbar, es geht auch ohne.",
+                                    "Das Tiefenbild von iRacing wird geprüft ...", "läuft, das Tiefenbild wird genutzt"};
+        add({"iRacing in OpenXR", kGood, text[static_cast<int>(depthState()) & 3]});
     }
     if (m_config.armsHidden) {
         add({"Arme des Fahrers", kGood, "in iRacing abgeschaltet"});
@@ -515,9 +604,17 @@ std::vector<App::Check> App::checks() const {
     } else {
         add({"Kalibrierung", kWarn, "Beginnt von selbst, sobald du in iRacing im Auto sitzt und der Sensor deine Hände sieht."});
     }
-    for (int car = 0; car < kCars; ++car) {
-        if (m_config.wheel.cars[car].enabled) {
+    // Vor dem Rennen ist noch offen, ob ein Tiefenbild kommt; dann gilt, was in den Einstellungen von iRacing steht.
+    const DepthState depth = depthState();
+    const bool searching = m_config.wheel.find && m_setup.iracingDepth != 0 &&
+                           (!racing || !m_layerStatus || depth == DepthState::Ready || depth == DepthState::Implausible);
+    for (int car = 0; car < static_cast<int>(m_config.wheel.cars.size()); ++car) {
+        if (m_config.wheel.cars[car].found) {
+            add({m_config.wheel.cars[car].shape->name, kGood, "Lenkrad im Spiel gefunden"});
+        } else if (m_config.wheel.cars[car].enabled) {
             add({wheelShape(car).name, kGood, "Lenkrad im Spiel ist ausgerichtet"});
+        } else if (searching) {
+            add({wheelShape(car).name, kIdle, "Lenkrad im Spiel findet das Programm, sobald du im stehenden Auto lenkst."});
         } else if (drivenCar() == car && real.known) {
             add({wheelShape(car).name, kWarn, "Lenkrad im Spiel noch nicht ausgerichtet.", "Umriss zeigen", Fix::Outline});
         } else {
@@ -559,7 +656,7 @@ void App::repair(Fix fix) {
 
 void App::writeReport() {
     std::string status;
-    for (const Check& check : checks()) status += std::string(check.name) + ": " + check.text + "\n";
+    for (const Check& check : checks()) status += check.name + ": " + check.text + "\n";
     const auto path = saveReport(status);
     m_reportMessage = path.empty() ? "Der Bericht ließ sich nicht schreiben." : "Gespeichert als Bericht.txt";
     if (path.empty()) return;
@@ -579,7 +676,7 @@ void App::drawSetupTab() {
         for (size_t i = 0; i < list.size(); ++i) {
             const Check& check = list[i];
             ImGui::PushID(static_cast<int>(i));
-            statusLine(check.name, check.color, check.text);
+            statusLine(check.name.c_str(), check.color, check.text);
             if (check.button) {
                 // Was iRacing gerade benutzt, lässt sich nicht ändern.
                 ImGui::BeginDisabled(m_iracing.simulation && (check.fix == Fix::Layer || check.fix == Fix::Runtime || check.fix == Fix::Depth));
@@ -775,6 +872,8 @@ void App::drawHandsTab() {
     h.mode = static_cast<HandMode>(mode);
     c |= ImGui::ColorEdit3("Akzentfarbe", h.color);
     c |= ImGui::Checkbox("Licht wie im Spiel (Sonnenstand, Wolken, Regen)", &h.gameLight);
+    c |= ImGui::Checkbox("Vom Cockpit verdecken lassen (Tiefenbild von iRacing)", &h.gameDepth);
+    ImGui::SetItemTooltip("Fehlt es, verdeckt nur das nachgebaute Lenkrad die Hände. Abschalten, falls Teile der Hände fehlen.");
     c |= ImGui::SliderFloat("Helligkeit", &h.brightness, 0.05f, 2.0f, "%.2f");
     c |= ImGui::SliderFloat("Deckkraft", &h.opacity, 0.1f, 1.0f, "%.2f");
     c |= ImGui::SliderFloat("Vorhersage", &h.predictionMs, 0.0f, 50.0f, "%.0f ms");
@@ -829,8 +928,24 @@ void App::drawSensorTab() {
 
 void App::drawWheelTab() {
     drawCalibration();
-    ImGui::SeparatorText("Lenkrad im Spiel");
-    ImGui::TextWrapped("Damit die Finger das Lenkrad im Spiel greifen und dahinter verschwinden, einmal je Auto ausrichten:");
+    ImGui::SeparatorText("Lenkrad im Spiel selbst finden");
+    bool found = m_config.wheel.find;
+    if (ImGui::Checkbox("In jedem Auto suchen, während es steht und du lenkst", &found)) {
+        m_config.wheel.find = found;
+        changed();
+    }
+    const DepthState depth = depthState();
+    if (!m_iracing.simulation) {
+        ImGui::TextDisabled("Braucht das Tiefenbild von iRacing (siehe Reiter \"Einrichten\").");
+    } else if (depth == DepthState::None || depth == DepthState::Unusable) {
+        ImGui::TextColored(kWarn, depth == DepthState::None ? "iRacing gibt kein Tiefenbild ab. Bitte von Hand ausrichten." : "Das Tiefenbild ist nicht lesbar. Bitte von Hand ausrichten.");
+    } else if (m_wheelFound) {
+        ImGui::TextColored(kGood, "gefunden");
+    } else if (m_config.wheel.find && !drivenName().empty()) {
+        ImGui::TextColored(kWarn, m_search.valid() ? "wird berechnet ..." : m_searchFails ? "Nicht gefunden. Ist das Lenkrad in iRacing sichtbar? Bitte weiter lenken." : "Langsam nach links und rechts lenken, %d %%", m_finder.progress());
+    }
+    ImGui::SeparatorText("Lenkrad im Spiel von Hand ausrichten");
+    ImGui::TextWrapped("Nur nötig, wenn das Programm es nicht selbst findet, einmal je Auto:");
     for (const char* step : {"Ins Auto setzen und die Sicht wie gewohnt zentrieren.",
                              "Strg+Alt+L: In der Brille erscheint der Umriss des Lenkrads.",
                              "Mit Strg+Alt und den Tasten unten verschieben, bis er auf dem Lenkrad im Spiel liegt.",
@@ -843,20 +958,44 @@ void App::drawWheelTab() {
 
     ImGui::SeparatorText("Auto");
     ImGui::BeginDisabled(drivenCar() >= 0);
-    for (int car = 0; car < kCars; ++car) {
-        if (car) ImGui::SameLine();
-        ImGui::RadioButton(wheelShape(car).name, &m_wheelCar, car);
+    const auto& cars = m_config.wheel.cars;
+    m_wheelCar = std::min(m_wheelCar, static_cast<int>(cars.size()) - 1);
+    if (ImGui::BeginCombo("##auto", cars[m_wheelCar].shape->name.c_str())) {
+        for (int car = 0; car < static_cast<int>(cars.size()); ++car) {
+            ImGui::PushID(car);
+            if (ImGui::Selectable(cars[car].shape->name.c_str(), car == m_wheelCar)) m_wheelCar = car;
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
     }
     ImGui::EndDisabled();
     if (drivenCar() >= 0) {
         ImGui::TextColored(kGood, "In iRacing erkannt");
     } else if (m_iracing.simulation && m_layerStatus) {
-        ImGui::TextColored(kWarn, "Du sitzt in keinem dieser Autos. Die Hände erscheinen dort wie gemessen.");
+        ImGui::TextColored(kWarn, "Das Lenkrad dieses Autos ist noch unbekannt. Die Hände erscheinen dort wie gemessen.");
     }
 
     WheelPlacement& w = m_config.wheel.cars[m_wheelCar];
     bool c = false;
     c |= ImGui::Checkbox("Hände greifen dieses Lenkrad", &w.enabled);
+    if (w.found) {
+        ImGui::SameLine();
+        if (ImGui::Button("Gefundenes verwerfen")) {
+            m_nextSearch = {};
+            m_wheelFound = false;
+            if (m_wheelCar >= kKnownCars) {
+                m_config.wheel.cars.erase(m_config.wheel.cars.begin() + m_wheelCar);
+                m_wheelCar = 0;
+                changed();
+                return;
+            }
+            w.found = w.enabled = false;
+            w.grips[0].clear();
+            w.grips[1].clear();
+            completeShape(w);
+            c = true;
+        }
+    }
     bool outline = m_config.wheel.outline;
     ImGui::BeginDisabled(drivenCar() < 0);
     if (ImGui::Checkbox("Umriss in der Brille zeigen", &outline)) setOutline(outline);
@@ -870,7 +1009,8 @@ void App::drawWheelTab() {
     float forward = -w.zMm;
     c |= ImGui::SliderFloat("nach vorne", &forward, 200.0f, 1000.0f, "%.0f mm");
     w.zMm = -forward;
-    c |= ImGui::SliderFloat("Neigung", &w.tiltDeg, -20.0f, 70.0f, "%.0f°");
+    c |= ImGui::SliderFloat("Neigung", &w.tiltDeg, -20.0f, 75.0f, "%.0f°");
+    c |= ImGui::SliderFloat("Drehung", &w.yawDeg, -30.0f, 30.0f, "%.0f°");
     c |= ImGui::SliderFloat("Größe", &w.sizePercent, 70.0f, 130.0f, "%.0f %%");
     if (c) changed();
     drawPreview(true);
@@ -1238,7 +1378,7 @@ void App::renderPreview(bool withWheel) {
     m_previewHands = frame.count;
     const Pose sensor = (withWheel ? handCorrection(m_config.wheel, m_wheelCar).value_or(Pose{}) : Pose{}) * sensorPose(m_config.mount);
     const WheelPlacement& placement = m_config.wheel.cars[m_wheelCar];
-    const WheelView wheel{m_wheelCar, wheelPose(placement, 0), placement.sizePercent * 0.01f, 1};
+    const WheelView wheel{placement.shape, wheelPose(placement, 0), placement.sizePercent * 0.01f, 1};
     if (withWheel) {  // näher heran
         view.pose.p = wheel.pose.p;
         view.halfSize = 0.25f;
@@ -1248,7 +1388,7 @@ void App::renderPreview(bool withWheel) {
         frame.hands[i] = transformHand(sensor, frame.hands[i]);
         measured[frame.hands[i].left ? 0 : 1] = &frame.hands[i];
     }
-    const WheelHold hold{&wheelShape(wheel.car), wheel.pose, wheel.pose, wheel.scale};
+    const WheelHold hold{wheel.shape.get(), wheel.pose, wheel.pose, wheel.scale};
     Hand hands[2];
     size_t count = 0;
     for (int side = 0; side < 2; ++side) {

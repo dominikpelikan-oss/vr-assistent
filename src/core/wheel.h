@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -26,17 +27,19 @@ struct WheelPaddle {
 };
 
 struct WheelShape {
-    const char* name;
-    const char* carPath;  // so nennt iRacing das Auto
+    std::string name;
+    std::string carPath;  // so nennt iRacing das Auto
     std::vector<WheelTube> tubes;
     std::vector<Vec3> plate;  // Umriss des Mittelteils, von der Mitte aus überall einsehbar
-    float plateFront, plateBack;
+    float plateFront = 0, plateBack = 0;
     WheelPaddle paddle;
     float holdHeight = 0;     // hier greifen die Hände für gewöhnlich (y)
 };
 
-const WheelShape& wheelShape(int car);
-int carFromPath(std::string_view carPath);  // -1: Lenkrad unbekannt
+const WheelShape& wheelShape(int car);      // bekannte Autos
+int carFromPath(std::string_view carPath);  // -1: keines davon
+// Bestimmt w.shape aus dem bekannten Lenkrad des Autos und den gefundenen Griffen.
+void completeShape(WheelPlacement& w);
 
 // steering in Radiant, positiv = nach links eingeschlagen (wie SteeringWheelAngle von iRacing).
 Pose wheelPose(const WheelPlacement& placement, float steering);

@@ -77,15 +77,18 @@ bool HandOverlay::locate(XrTime displayTime, float predictionMs, Vec3 (&eyes)[2]
     return true;
 }
 
-Pose HandOverlay::gamePose(XrTime displayTime, XrSpace gameSpace) {
-    if (gameSpace == XR_NULL_HANDLE || m_local == XR_NULL_HANDLE) return {};
+std::optional<Pose> HandOverlay::spacePose(XrTime displayTime, XrSpace space) const {
+    if (space == XR_NULL_HANDLE || m_local == XR_NULL_HANDLE) return std::nullopt;
     XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
     constexpr XrSpaceLocationFlags kLocated = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-    if (XR_FAILED(m_api->LocateSpace(gameSpace, m_local, displayTime, &location)) ||
-        (location.locationFlags & kLocated) != kLocated) {
-        return {};
-    }
-    const Pose game = fromXr(location.pose);
+    if (XR_FAILED(m_api->LocateSpace(space, m_local, displayTime, &location)) || (location.locationFlags & kLocated) != kLocated) return std::nullopt;
+    return fromXr(location.pose);
+}
+
+Pose HandOverlay::gamePose(XrTime displayTime, XrSpace gameSpace) {
+    const std::optional<Pose> located = spacePose(displayTime, gameSpace);
+    if (!located) return {};
+    const Pose game = *located;
     if (!m_loggedSpace) {
         logLine("Bezugsraum des Spiels bei %.2f %.2f %.2f m", game.p.x, game.p.y, game.p.z);
         m_loggedSpace = true;
@@ -94,15 +97,15 @@ Pose HandOverlay::gamePose(XrTime displayTime, XrSpace gameSpace) {
 }
 
 std::optional<HandOverlay::LocatedWheel> HandOverlay::locateWheel(XrTime displayTime, const Config& config, const WheelInput& input) {
-    if (input.car < 0 || input.car >= kCars) return std::nullopt;
+    if (input.car < 0 || input.car >= static_cast<int>(config.wheel.cars.size())) return std::nullopt;
     const WheelPlacement& placement = config.wheel.cars[input.car];
-    if (!placement.enabled && !config.wheel.outline) return std::nullopt;
-    if (m_loggedCar != input.car) {
-        logLine("Lenkrad: %s", wheelShape(input.car).name);
-        m_loggedCar = input.car;
+    if (!placement.shape || (!placement.enabled && !config.wheel.outline)) return std::nullopt;
+    if (m_loggedCar != placement.car) {
+        logLine("Lenkrad: %s%s", placement.shape->name.c_str(), placement.found ? " (im Spiel gefunden)" : "");
+        m_loggedCar = placement.car;
     }
     const Pose game = gamePose(displayTime, input.space);
-    return LocatedWheel{{input.car, game * wheelPose(placement, input.steering), placement.sizePercent * 0.01f, 0}, game * wheelPose(placement, 0)};
+    return LocatedWheel{{placement.shape, game * wheelPose(placement, input.steering), placement.sizePercent * 0.01f, 0}, game * wheelPose(placement, 0)};
 }
 
 // Ein Kopf springt nicht. Tut er es doch, hat das Spiel oder die Laufzeit neu zentriert.
@@ -151,15 +154,18 @@ std::optional<Vec3> HandOverlay::pointingFinger(Vec3 expected) const {
 
 bool HandOverlay::submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window,
                          Swapchain (&images)[2], const Vec3 (&eyes)[2], const HandConfig& style, float alpha,
-                         const WheelView* wheel, const SceneLight& light, std::vector<XrCompositionLayerQuad>& layers) {
+                         const WheelView* wheel, const WheelInput& input, const SceneLight& light, std::vector<XrCompositionLayerQuad>& layers) {
     const bool stereo = style.mode == HandMode::Stereo;
     const auto size = static_cast<uint32_t>(style.resolution);
     for (int eye = 0; eye < (stereo ? 2 : 1); ++eye) {
+        // Liegt die Tiefe des Spiels vor, verdeckt sie die Hand genauer als das nachgebaute Lenkrad.
+        const std::span<const DepthView> depth = input.depth && style.gameDepth ? input.depth->eye(eye) : std::span<const DepthView>{};
+        const WheelView* shown = depth.empty() || (wheel && wheel->opacity > 0) ? wheel : nullptr;
         Swapchain& image = images[eye];
         if ((image.width() != size || !image.valid()) && !image.create(*m_api, m_session, size, size)) return false;
         ID3D11Texture2D* target = image.acquire();
         if (!target ||
-            !m_renderer.render(context, hands, window, eyes[eye], style, alpha, target, image.format(), size, wheel, light) ||
+            !m_renderer.render(context, hands, window, eyes[eye], style, alpha, target, image.format(), size, shown, light, depth) ||
             !image.release()) {
             return false;
         }
@@ -189,7 +195,7 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
     const WheelView* wheel = located ? &located->view : nullptr;
     const bool outline = wheel && config.wheel.outline;
     std::optional<WheelHold> hold;
-    if (wheel && config.wheel.cars[wheel->car].enabled) hold = {&wheelShape(wheel->car), wheel->pose, located->column, wheel->scale};
+    if (wheel && config.wheel.cars[input.car].enabled) hold = {wheel->shape.get(), wheel->pose, located->column, wheel->scale};
     // Ganz ohne Sensor erscheinen auch keine Hände am Lenkrad, sonst fiele nicht auf, dass er fehlt.
     m_sensorReady |= leap.state() == LeapState::Ready;
     const DriverHand::Options options{config.hands.enabled && config.hands.keepOnWheel && m_sensorReady, config.hands.shiftPaddles};
@@ -240,7 +246,7 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
         WheelView visible = *wheel;
         visible.opacity = 0.6f;
         visible.color[1] = 0.8f;  // grün, das kommt im Cockpit sonst kaum vor
-        ok = submit(context, {}, window, m_outline, eyes, config.hands, 1, &visible, light, layers);
+        ok = submit(context, {}, window, m_outline, eyes, config.hands, 1, &visible, input, light, layers);
     }
     for (int side = 0; side < 2 && ok; ++side) {
         Slot& slot = m_slots[side];
@@ -252,7 +258,7 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
         }
         const Hand& hand = slot.hand.shown();
         slot.window.update(hand, eyes);
-        ok = submit(context, {&hand, 1}, slot.window, slot.images, eyes, config.hands, slot.alpha, wheel, light, layers);
+        ok = submit(context, {&hand, 1}, slot.window, slot.images, eyes, config.hands, slot.alpha, wheel, input, light, layers);
     }
     if (!ok) {
         logLine("Hände: Darstellung abgebrochen, bleibt für diese Sitzung aus");

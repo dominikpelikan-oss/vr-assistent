@@ -21,7 +21,7 @@ struct TelemetryLayout {
         int32_t offset = -1;  // innerhalb eines Datensatzes, -1: gibt es nicht
         int32_t type = 0;
     };
-    int car = -1;  // siehe wheel.h, -1: unbekannt
+    std::string car;  // so nennt iRacing das Auto
     Place fields[static_cast<size_t>(Field::Count)];
 };
 TelemetryLayout readTelemetryLayout(std::span<const uint8_t> memory);
@@ -36,7 +36,7 @@ struct SceneState {
 };
 
 struct CarState {
-    int car = -1;
+    std::string car;       // Name wie "bmwm4gt3", leer: unbekannt
     bool driving = false;  // Spieler sitzt im Auto
     float steering = 0;    // Radiant, links positiv
     int gear = 0;          // -1 rückwärts, 0 Leerlauf

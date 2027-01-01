@@ -2,9 +2,16 @@
 // Ablage als einfache "schlüssel = wert"-Datei: %LOCALAPPDATA%\VR-Assistent\config.ini
 #pragma once
 
+#include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/math.h"
 
 namespace vra {
+
+struct WheelShape;  // siehe wheel.h
 
 enum class MountType { Headset = 0, Desk = 1 };
 enum class HandMode { Stereo = 0, Flat = 1 };
@@ -30,10 +37,12 @@ struct HandConfig {
     bool shiftPaddles = true;  // beim Schalten die Wippe ziehen
     float predictionMs = 10;
     bool gameLight = true;     // Licht nach Sonnenstand und Wetter im Spiel
+    bool gameDepth = true;     // vom Cockpit verdecken lassen, wenn das Spiel sein Tiefenbild abgibt
 };
 
-// Autos, deren Lenkrad das Programm kennt. Reihenfolge wie in wheel.cpp.
-constexpr int kCars = 2;  // 0 = BMW M4 GT3, 1 = Dallara P217 (LMP2)
+// Autos, deren Lenkrad das Programm von Haus aus kennt. Reihenfolge wie in wheel.cpp.
+constexpr int kKnownCars = 2;  // 0 = BMW M4 GT3, 1 = Dallara P217 (LMP2)
+constexpr int kMaxCars = 40;   // samt denen, deren Lenkrad es im Spiel gefunden hat
 
 // Lage im Spiel, gemessen vom zentrierten Kopf (x = rechts, y = oben, z = nach hinten).
 struct Placement {
@@ -42,9 +51,20 @@ struct Placement {
     float sizePercent = 100;
 };
 
+// Das Lenkrad eines Autos im Spiel.
 struct WheelPlacement : Placement {
     WheelPlacement() : Placement{0, -270, -520, 20} {}
     bool enabled = false;  // erst nach dem Ausrichten, sonst verschwände die Hand an der falschen Stelle
+    float yawDeg = 0;      // zur Seite gedreht, positiv = zeigt nach rechts
+    std::string car;       // so nennt iRacing das Auto
+
+    // Selbst gefunden (siehe wheel_finder.h): Mittellinien der Griffe links und rechts, von unten nach oben,
+    // in mm im Bezugssystem des Lenkrads. Leer: Form wie im Programm hinterlegt.
+    bool found = false;
+    std::vector<Vec3> grips[2];
+    float gripRadiusMm = 0;
+
+    std::shared_ptr<const WheelShape> shape;  // ergibt sich aus dem Übrigen, siehe completeShape()
 };
 
 // Das echte Lenkrad, gemessen vom selben Punkt aus wie das virtuelle (siehe calibration.h).
@@ -55,8 +75,12 @@ struct RealWheel : Placement {
 };
 
 struct WheelConfig {
+    WheelConfig();
+    int indexOf(std::string_view carPath) const;  // -1: Lenkrad unbekannt
     bool outline = false;  // Umriss zum Ausrichten in der Brille zeigen
-    WheelPlacement cars[kCars];
+    // Die ersten kKnownCars stehen fest, dahinter kommen die selbst gefundenen.
+    std::vector<WheelPlacement> cars;
+    bool find = true;  // Lenkrad im Spiel selbst suchen
     RealWheel real;
     bool follow = true;            // Lage des echten Lenkrads beim Fahren nachführen
     bool steeringReversed = false; // iRacing zählt den Lenkwinkel andersherum als erwartet

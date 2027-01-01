@@ -413,7 +413,7 @@ Calibrator::Result Calibrator::apply(Config& config, const Calibration& found, i
     config.mount = found.mount;
     config.wheel.real = found.wheel;
     config.wheel.steeringReversed = found.steeringReversed;
-    if (car >= 0 && car < kCars && !config.wheel.cars[car].enabled) {
+    if (car >= 0 && car < static_cast<int>(config.wheel.cars.size()) && !config.wheel.cars[car].enabled) {
         // Die meisten stellen ihren Sitz so ein, dass beide Lenkräder übereinanderliegen.
         WheelPlacement& w = config.wheel.cars[car];
         static_cast<Placement&>(w) = {found.wheel.xMm, found.wheel.yMm, found.wheel.zMm, found.wheel.tiltDeg, w.sizePercent};
@@ -504,7 +504,7 @@ std::string Calibrator::describe() const {
 }
 
 std::optional<Pose> handCorrection(const WheelConfig& wheel, int car) {
-    if (!wheel.real.known || car < 0 || car >= kCars || !wheel.cars[car].enabled) return std::nullopt;
+    if (!wheel.real.known || car < 0 || car >= static_cast<int>(wheel.cars.size()) || !wheel.cars[car].enabled) return std::nullopt;
     const Pose game = wheelPose(wheel.cars[car], 0), real = realWheelPose(wheel.real);
     if (length(game.p - real.p) > 0.45f) return std::nullopt;
     return game * inverse(real);

@@ -1,6 +1,7 @@
 #include "core/wheel.h"
 
 #include <array>
+#include <memory>
 
 namespace vra {
 namespace {
@@ -65,13 +66,67 @@ WheelShape dallaraP217() {
 
 }  // namespace
 
-const WheelShape& wheelShape(int car) {
-    static const std::array<WheelShape, kCars> shapes{bmwM4Gt3(), dallaraP217()};
-    return shapes[static_cast<size_t>(std::clamp(car, 0, kCars - 1))];
+namespace {
+
+const std::shared_ptr<const WheelShape>& knownShape(int car) {
+    static const std::array<std::shared_ptr<const WheelShape>, kKnownCars> shapes{std::make_shared<const WheelShape>(bmwM4Gt3()),
+                                                                                 std::make_shared<const WheelShape>(dallaraP217())};
+    return shapes[static_cast<size_t>(std::clamp(car, 0, kKnownCars - 1))];
+}
+
+// Wie weit außen der Griff in dieser Höhe verläuft.
+float gripWidth(const std::vector<Vec3>& path, float y) {
+    float best = 1e9f, x = 0;
+    for (const Vec3& p : path) {
+        if (std::fabs(p.y - y) < best) best = std::fabs(p.y - y), x = std::fabs(p.x);
+    }
+    return x;
+}
+
+}  // namespace
+
+const WheelShape& wheelShape(int car) { return *knownShape(car); }
+
+void completeShape(WheelPlacement& w) {
+    const int car = carFromPath(w.car);
+    if (w.grips[0].size() < 2 || w.grips[1].size() < 2) {
+        w.shape = car >= 0 ? knownShape(car) : nullptr;
+        w.enabled &= w.shape != nullptr;
+        return;
+    }
+    WheelShape shape;
+    if (car >= 0) {
+        // Kranz wie im Spiel, das Übrige aus dem hinterlegten Lenkrad in passender Größe.
+        shape = wheelShape(car);
+        const auto rim = std::find_if(shape.tubes.begin(), shape.tubes.end(), [](const WheelTube& t) { return t.grip; });
+        const float k = clampf(gripWidth(w.grips[0], shape.holdHeight * 1000) * kMm / std::max(gripWidth(rim->path, shape.holdHeight), 0.05f), 0.8f, 1.25f);
+        std::erase_if(shape.tubes, [](const WheelTube& t) { return t.grip; });
+        for (WheelTube& tube : shape.tubes) {
+            for (Vec3& p : tube.path) p = p * k;
+        }
+        for (auto* outline : {&shape.plate, &shape.paddle.outline}) {
+            for (Vec3& p : *outline) p = p * k;
+        }
+        shape.holdHeight *= k, shape.paddle.x *= k, shape.paddle.top *= k, shape.paddle.bottom *= k;
+    } else {
+        shape.name = shape.carPath = w.car;
+        float low = 1e9f, high = -1e9f;
+        for (const Vec3& p : w.grips[0]) low = std::min(low, p.y * kMm), high = std::max(high, p.y * kMm);
+        shape.holdHeight = low < 0 && high > 0 ? 0 : 0.5f * (low + high);
+        // Wippen hat fast jeder Rennwagen, und sie liegen dort, wo die Finger hinreichen.
+        const float x = gripWidth(w.grips[0], shape.holdHeight * 1000) * kMm, y = shape.holdHeight;
+        shape.paddle = {{}, -32 * kMm, 8 * kMm, x - 32 * kMm, y + 40 * kMm, y - 10 * kMm};
+    }
+    for (const auto& grip : w.grips) {
+        WheelTube tube{{}, w.gripRadiusMm * kMm, true};
+        for (const Vec3& p : grip) tube.path.push_back(p * kMm);
+        shape.tubes.push_back(std::move(tube));
+    }
+    w.shape = std::make_shared<const WheelShape>(std::move(shape));
 }
 
 int carFromPath(std::string_view carPath) {
-    for (int car = 0; car < kCars; ++car) {
+    for (int car = 0; car < kKnownCars; ++car) {
         // Teilvergleich: Ausführungen wie eine Evo-Version hängen nur etwas an.
         if (carPath.find(wheelShape(car).carPath) != std::string_view::npos) return car;
     }
@@ -79,7 +134,7 @@ int carFromPath(std::string_view carPath) {
 }
 
 Pose wheelPose(const WheelPlacement& w, float steering) {
-    return {axisAngle({1, 0, 0}, radians(-w.tiltDeg)) * axisAngle({0, 0, 1}, steering),
+    return {axisAngle({0, 1, 0}, radians(w.yawDeg)) * axisAngle({1, 0, 0}, radians(-w.tiltDeg)) * axisAngle({0, 0, 1}, steering),
             {w.xMm * kMm, w.yMm * kMm, w.zMm * kMm}};
 }
 
@@ -160,7 +215,8 @@ WheelMesh buildWheelMesh(const WheelShape& shape) {
             quad(first, first + 1, first + 3, first + 2);
         }
     };
-    plate(shape.plate, {}, shape.plateFront, shape.plateBack);
+    if (!shape.plate.empty()) plate(shape.plate, {}, shape.plateFront, shape.plateBack);
+    if (shape.paddle.outline.empty()) return mesh;  // Form unbekannt
     // Die Wippen stehen hier gezogen: So verdecken sie den Finger dahinter in jeder Stellung.
     constexpr float kThick = 3 * kMm;
     const WheelPaddle& paddle = shape.paddle;

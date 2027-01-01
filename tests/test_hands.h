@@ -80,6 +80,12 @@ inline RealWheel rigWheel() {
     w.xMm = 25, w.yMm = -310, w.zMm = -470, w.tiltDeg = 28, w.yawDeg = -4;
     return w;
 }
+// Und dort steht das Lenkrad im Spiel, wenn die Attrappe ein Cockpit zeichnet.
+inline WheelPlacement gameWheel() {
+    WheelPlacement w;
+    w.xMm = -15, w.yMm = -285, w.zMm = -500, w.tiltDeg = 22;
+    return w;
+}
 inline MountConfig rigMount() {
     MountConfig m;
     m.xMm = 12, m.yMm = -25, m.zMm = -80, m.tiltDownDeg = 9, m.yawDeg = -4, m.rollDeg = 3;

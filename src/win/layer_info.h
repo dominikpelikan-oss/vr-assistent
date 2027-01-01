@@ -38,26 +38,46 @@ struct LayerSample {
 };
 constexpr uint32_t kLayerSamples = 128;
 
+// Verkleinerte Tiefenbilder des Spiels für die Lenkradsuche (siehe core/wheel_finder.h), ein Ring.
+constexpr wchar_t kLayerDepthMapping[] = L"Local\\VrAssistentDepth";
+constexpr uint32_t kLayerDepthSize = 384, kLayerDepthImages = 4;
+struct LayerDepth {
+    struct Image {
+        float eye[7];      // Quaternion x, y, z, w und Ort, im Spiel
+        float edges[4];    // Tangens links, rechts, oben, unten
+        float steering, steeringSpeed;
+        uint16_t z[kLayerDepthSize * kLayerDepthSize];  // Zehntelmillimeter, 0 = nichts oder zu weit weg
+    };
+    uint32_t version;         // kLayerStatusVersion
+    volatile uint32_t count;  // bisherige Bilder; Nummer n steht in images[n % kLayerDepthImages]
+    Image images[kLayerDepthImages];
+};
+
+// Ob das Spiel sein Tiefenbild abgibt, siehe GameDepth::State.
+enum class DepthState : int32_t { None, Unusable, Implausible, Ready };
+
 struct LayerStatus {
     uint32_t version;  // kLayerStatusVersion
     uint32_t processId;
     volatile int32_t state;      // LayerState
     volatile int32_t leapState;  // LeapState
     volatile int32_t visibleHands;
-    volatile int32_t car;        // siehe wheel.h, -1: Lenkrad unbekannt oder nicht im Auto
     volatile uint32_t tapCount;  // bisherige Drücke; Nummer n steht in taps[n % kLayerTaps]
     LayerTap taps[kLayerTaps];
     volatile int32_t driving;      // Spieler sitzt im Auto, auch in einem unbekannten
     volatile float speed;          // m/s
     volatile uint32_t sampleCount; // wie tapCount
     LayerSample samples[kLayerSamples];
+    volatile int32_t depth;        // DepthState
+    char car[48];                  // Name des Autos wie in der Telemetrie, leer: nicht im Auto
 
     // Ab hier schreibt das Programm.
     volatile uint32_t padPressed;  // gedrückte Tasten, die es ersetzt, ein Bit je Taste
     volatile int32_t hint;         // Hint: Anleitung, die in der Brille stehen soll
     volatile int32_t hintProgress; // Prozent
     volatile uint32_t hintTick;    // GetTickCount, damit die Anleitung verschwindet, falls das Programm endet
+    volatile uint32_t depthTick;   // GetTickCount, solange Tiefenbilder gebraucht werden
 };
-constexpr uint32_t kLayerStatusVersion = 5;
+constexpr uint32_t kLayerStatusVersion = 6;
 
 }  // namespace vra

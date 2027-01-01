@@ -17,6 +17,7 @@
 #include <unordered_map>
 
 #include "layer/drive_report.h"
+#include "win/game_depth.h"
 #include "win/hand_overlay.h"
 #include "win/hint_image.h"
 #include "win/layer_info.h"
@@ -35,6 +36,7 @@ struct Instance {
 };
 
 LayerStatus* g_status = nullptr;
+LayerDepth* g_depth = nullptr;
 
 void publish(LayerState state) {
     if (g_status) g_status->state = static_cast<int32_t>(state);
@@ -92,8 +94,11 @@ public:
         const std::lock_guard lock(m_mutex);
         m_gameImages[handle] = info;
         m_gameImages[handle].next = nullptr;
+        m_depth.created(handle, info);
     }
+    GameDepth& depth() { return m_depth; }
     void swapchainDestroyed(XrSwapchain handle) {
+        m_depth.destroyed(next(), handle);
         const std::lock_guard lock(m_mutex);
         m_gameImages.erase(handle);
     }
@@ -111,6 +116,7 @@ public:
                 publish(LayerState::Failed);
             });
         }
+        m_depth.releaseHeld(next());
         m_ownSeconds += clockSeconds() - begin;
         ++m_frames;
         if (m_quads.empty() || info->layerCount + m_quads.size() > m_maxLayers) {
@@ -203,11 +209,11 @@ private:
         const Pose& head = m_overlay.head();
         const Vec3 view = rotate(head.q, {0, 0, -1}), shift = m_overlay.correction().p;
         const SceneState& s = car.scene;
-        note(formatted("%9.1f s | %3.0f Bilder/s, Layer %4.0f us | Auto %d%s %5.1f m/s Lenkung %+6.3f Gang %d | Sonne %+.3f %.3f Kurs %.3f Himmel %d Regen %.2f | "
-                       "Sensor %d Haende %d | Kopf %+.3f %+.3f %+.3f Blick %+.2f %+.2f | Verschiebung %+.3f %+.3f %+.3f",
-                       now, static_cast<float>(m_frames) / seconds, m_ownSeconds * 1e6 / std::max(m_frames, 1), car.car, car.driving ? "" : " (aus)", car.speed,
+        note(formatted("%9.1f s | %3.0f Bilder/s, Layer %4.0f us | Auto %s%s %5.1f m/s Lenkung %+6.3f Gang %d | Sonne %+.3f %.3f Kurs %.3f Himmel %d Regen %.2f | "
+                       "Sensor %d Haende %d | Tiefe %d | Kopf %+.3f %+.3f %+.3f Blick %+.2f %+.2f | Verschiebung %+.3f %+.3f %+.3f",
+                       now, static_cast<float>(m_frames) / seconds, m_ownSeconds * 1e6 / std::max(m_frames, 1), car.car.c_str(), car.driving ? "" : " (aus)", car.speed,
                        car.steering, car.gear, s.sunAltitude, s.sunAzimuth, s.heading, s.skies, s.rain, static_cast<int>(m_leap.state()),
-                       m_overlay.visibleHands(), head.p.x, head.p.y, head.p.z, std::atan2(view.x, -view.z), view.y, shift.x, shift.y, shift.z));
+                       m_overlay.visibleHands(), static_cast<int>(m_depth.state()), head.p.x, head.p.y, head.p.z, std::atan2(view.x, -view.z), view.y, shift.x, shift.y, shift.z));
         m_frames = 0;
         m_ownSeconds = 0;
     }
@@ -258,7 +264,7 @@ private:
         const float dt = clampf(static_cast<float>(now - m_lastRender), 0, 0.1f);
         m_lastRender = now;
         WheelInput wheel;
-        wheel.car = car.driving ? car.car : -1;
+        wheel.car = car.driving ? config.wheel.indexOf(car.car) : -1;
         wheel.driving = car.driving;
         wheel.steering = config.wheel.steeringReversed ? -car.steering : car.steering;
         wheel.gear = car.gear;
@@ -267,7 +273,7 @@ private:
             if (info.layers[i] && info.layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) wheel.space = info.layers[i]->space;
         }
         // Das Pad kommt zuerst, damit die Hände davor zu sehen sind.
-        const Pose place = config.pad.enabled || hintImage ? m_overlay.gamePose(info.displayTime, wheel.space) : Pose{};
+        const Pose place = m_overlay.gamePose(info.displayTime, wheel.space);
         const Pose game = place * m_overlay.correction();
         const uint32_t keys = !config.pad.enabled ? 0
                               : config.pad.align ? pressedPadKeys()
@@ -275,6 +281,11 @@ private:
         if (config.pad.enabled) {
             m_pad.render(next(), m_session, m_device.Get(), m_context.Get(), m_overlay.space(), game * padPose(config.pad.place),
                          kPadWidth * 1e-5f * config.pad.place.sizePercent, kPadHeight * 1e-5f * config.pad.place.sizePercent, padImage, keys, m_quads);
+        }
+        if (const auto space = m_overlay.spacePose(info.displayTime, wheel.space)) {
+            m_depth.update(next(), m_device.Get(), m_context.Get(), info, *space);
+            shareDepth(car, place, now);
+            wheel.depth = &m_depth;
         }
         m_overlay.render(m_context.Get(), info.displayTime, m_leap, config, m_quads, wheel);
         if (config.pad.align) reportTaps(config.pad.place, game, keys & ~m_padKeys);
@@ -295,10 +306,39 @@ private:
         if (g_status) {
             g_status->visibleHands = m_overlay.visibleHands();
             g_status->leapState = static_cast<int32_t>(m_leap.state());
-            g_status->car = wheel.car;
+            g_status->depth = static_cast<int32_t>(m_depth.state());
+            strncpy_s(g_status->car, car.driving ? car.car.c_str() : "", _TRUNCATE);
             g_status->driving = car.driving;
             g_status->speed = car.speed;
         }
+    }
+
+    // Schickt dem Programm verkleinerte Tiefenbilder, solange es das Lenkrad darin sucht. Auch ohne das
+    // wird ab und zu eines angesehen, um zu prüfen, ob die Angaben des Spiels stimmen können.
+    void shareDepth(const CarState& car, const Pose& place, double now) {
+        static_assert(kLayerDepthSize == GameDepth::kCapture);
+        if (now - m_steeringTime > 0.1) {
+            m_steeringSpeed = static_cast<float>((car.steering - m_lastSteering) / std::max(now - m_steeringTime, 0.1));
+            m_lastSteering = car.steering;
+            m_steeringTime = now;
+        }
+        if (const auto image = m_depth.captured(m_context.Get()); image && g_depth) {
+            LayerDepth::Image& out = g_depth->images[g_depth->count % kLayerDepthImages];
+            const Pose& eye = image->eye;
+            const float values[7] = {eye.q.x, eye.q.y, eye.q.z, eye.q.w, eye.p.x, eye.p.y, eye.p.z};
+            std::copy(std::begin(values), std::end(values), out.eye);
+            out.edges[0] = image->left, out.edges[1] = image->right, out.edges[2] = image->up, out.edges[3] = image->down;
+            out.steering = image->steering;
+            out.steeringSpeed = image->steeringSpeed;
+            for (size_t i = 0; i < image->z.size(); ++i) out.z[i] = image->z[i] < 6.5f ? static_cast<uint16_t>(image->z[i] * 10000 + 0.5f) : 0;
+            MemoryBarrier();
+            g_depth->count = g_depth->count + 1;
+        }
+        if (!car.driving || m_depth.state() == GameDepth::State::None) return;
+        const bool wanted = g_status && GetTickCount() - g_status->depthTick < 3000 && std::fabs(car.speed) < 1;
+        const double pause = wanted ? 0.15 : m_depth.state() == GameDepth::State::Ready ? 30 : 2;
+        if (now - m_lastCapture < pause) return;
+        if (m_depth.capture(m_device.Get(), m_context.Get(), inverse(place), car.steering, m_steeringSpeed)) m_lastCapture = now;
     }
 
     // Beim Ausrichten erfährt das Programm, wo der Finger war, als eine Zifferntaste gedrückt wurde.
@@ -379,7 +419,9 @@ private:
 
     void work() {
         auto shaders = std::async(std::launch::async, HandRenderer::prepare);
+        auto depthShader = std::async(std::launch::async, GameDepth::prepare);
         auto mesh = std::make_unique<HandMesh>(buildHandMesh());
+        depthShader.get();
         shaders.get();  // erst danach gilt das Modell als fertig, siehe render()
         m_telemetry.refresh();
         uint64_t stamp = configTimestamp();
@@ -432,6 +474,9 @@ private:
     HandOverlay m_overlay;
     PadOverlay m_pad, m_hint;
     SunLight m_sun;
+    GameDepth m_depth;
+    double m_steeringTime = 0, m_lastCapture = 0;
+    float m_lastSteering = 0, m_steeringSpeed = 0;
     double m_lastRender = 0;
     uint32_t m_padKeys = 0;
     bool m_overlayReady = false;
@@ -517,7 +562,9 @@ void openStatus() {
     g_status->processId = GetCurrentProcessId();
     g_status->leapState = 0;
     g_status->visibleHands = 0;
-    g_status->car = -1;
+    g_status->car[0] = 0;
+    g_status->depth = 0;
+    g_status->depthTick = GetTickCount() - 60000;
     g_status->tapCount = 0;
     g_status->driving = 0;
     g_status->speed = 0;
@@ -525,6 +572,11 @@ void openStatus() {
     g_status->padPressed = 0;
     g_status->hint = 0;
     publish(LayerState::Loaded);
+    const HANDLE depth = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LayerDepth), kLayerDepthMapping);
+    if (depth) g_depth = static_cast<LayerDepth*>(MapViewOfFile(depth, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(LayerDepth)));
+    if (!g_depth) return;
+    g_depth->count = 0;
+    g_depth->version = kLayerStatusVersion;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -617,7 +669,14 @@ XrResult XRAPI_CALL layerBeginSession(XrSession handle, const XrSessionBeginInfo
 XrResult XRAPI_CALL layerCreateSwapchain(XrSession handle, const XrSwapchainCreateInfo* info, XrSwapchain* swapchain) {
     const auto instance = findOwner(handle);
     if (!instance) return XR_ERROR_HANDLE_INVALID;
-    const XrResult result = instance->next.CreateSwapchain(handle, info, swapchain);
+    // Ein Tiefenbild soll auch lesbar sein. Lehnt die Laufzeit das ab, bleibt es beim Wunsch des Spiels.
+    XrResult result = XR_ERROR_FEATURE_UNSUPPORTED;
+    if (info && info->usageFlags & XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT && findSession(handle)) {
+        XrSwapchainCreateInfo readable = *info;
+        readable.usageFlags |= XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+        result = instance->next.CreateSwapchain(handle, &readable, swapchain);
+    }
+    if (XR_FAILED(result)) result = instance->next.CreateSwapchain(handle, info, swapchain);
     if (XR_FAILED(result) || !info || !swapchain) return result;
     {
         const std::unique_lock lock(g_mutex);
@@ -640,6 +699,30 @@ XrResult XRAPI_CALL layerDestroySwapchain(XrSwapchain handle) {
     return known.instance->next.DestroySwapchain(handle);
 }
 
+// Zu welcher Sitzung eine Swapchain des Spiels gehört.
+GameSwapchain findSwapchain(XrSwapchain handle) {
+    const std::shared_lock lock(g_mutex);
+    const auto it = g_swapchains.find(handle);
+    return it == g_swapchains.end() ? GameSwapchain{} : it->second;
+}
+
+XrResult XRAPI_CALL layerAcquireSwapchainImage(XrSwapchain handle, const XrSwapchainImageAcquireInfo* info, uint32_t* index) {
+    const GameSwapchain known = findSwapchain(handle);
+    if (!known.instance) return XR_ERROR_HANDLE_INVALID;
+    const auto session = findSession(known.session);
+    if (session) session->depth().acquiring(session->next(), handle);
+    const XrResult result = known.instance->next.AcquireSwapchainImage(handle, info, index);
+    if (XR_SUCCEEDED(result) && session && index) session->depth().acquired(handle, *index);
+    return result;
+}
+
+XrResult XRAPI_CALL layerReleaseSwapchainImage(XrSwapchain handle, const XrSwapchainImageReleaseInfo* info) {
+    const GameSwapchain known = findSwapchain(handle);
+    if (!known.instance) return XR_ERROR_HANDLE_INVALID;
+    if (const auto session = findSession(known.session); session && session->depth().hold(handle)) return XR_SUCCESS;
+    return known.instance->next.ReleaseSwapchainImage(handle, info);
+}
+
 XrResult XRAPI_CALL layerEndFrame(XrSession handle, const XrFrameEndInfo* info) {
     if (const auto session = findSession(handle)) return session->endFrame(info);
     const auto instance = findOwner(handle);
@@ -659,6 +742,8 @@ XrResult XRAPI_CALL layerGetInstanceProcAddr(XrInstance handle, const char* name
         {"xrBeginSession", reinterpret_cast<PFN_xrVoidFunction>(layerBeginSession)},
         {"xrCreateSwapchain", reinterpret_cast<PFN_xrVoidFunction>(layerCreateSwapchain)},
         {"xrDestroySwapchain", reinterpret_cast<PFN_xrVoidFunction>(layerDestroySwapchain)},
+        {"xrAcquireSwapchainImage", reinterpret_cast<PFN_xrVoidFunction>(layerAcquireSwapchainImage)},
+        {"xrReleaseSwapchainImage", reinterpret_cast<PFN_xrVoidFunction>(layerReleaseSwapchainImage)},
         {"xrEndFrame", reinterpret_cast<PFN_xrVoidFunction>(layerEndFrame)},
     };
     for (const auto& hook : kHooks) {

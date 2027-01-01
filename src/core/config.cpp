@@ -1,11 +1,13 @@
 #include "core/config.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <sstream>
 #include <type_traits>
 
 #include "core/pad.h"
+#include "core/wheel.h"
 
 namespace vra {
 namespace {
@@ -49,12 +51,14 @@ void visit(Config& c, Visitor&& v) {
     v("hands_prediction_ms", c.hands.predictionMs, 0.f, 50.f);
 
     v("hands_game_light", c.hands.gameLight);
+    v("hands_game_depth", c.hands.gameDepth);
     v("calibration_offer", c.offerCalibration);
     v("drive_report", c.report);
     v("iracing_arms_hidden", c.armsHidden);
 
     v("wheel_outline", c.wheel.outline);
     v("wheel_follow", c.wheel.follow);
+    v("wheel_find", c.wheel.find);
     v("steering_reversed", c.wheel.steeringReversed);
     v("real_wheel_known", c.wheel.real.known);
     v("real_wheel_x_mm", c.wheel.real.xMm, -700.f, 700.f);
@@ -62,19 +66,22 @@ void visit(Config& c, Visitor&& v) {
     v("real_wheel_z_mm", c.wheel.real.zMm, -1300.f, 100.f);
     v("real_wheel_tilt_deg", c.wheel.real.tiltDeg, -40.f, 85.f);
     v("real_wheel_yaw_deg", c.wheel.real.yawDeg, -60.f, 60.f);
-    const char* const wheelKeys[kCars][6] = {
-        {"wheel_bmwm4gt3_enabled", "wheel_bmwm4gt3_x_mm", "wheel_bmwm4gt3_y_mm", "wheel_bmwm4gt3_z_mm",
-         "wheel_bmwm4gt3_tilt_deg", "wheel_bmwm4gt3_size_percent"},
-        {"wheel_dallarap217_enabled", "wheel_dallarap217_x_mm", "wheel_dallarap217_y_mm", "wheel_dallarap217_z_mm",
-         "wheel_dallarap217_tilt_deg", "wheel_dallarap217_size_percent"}};
-    for (int i = 0; i < kCars; ++i) {
+    for (int i = 0; i < static_cast<int>(c.wheel.cars.size()); ++i) {
         WheelPlacement& w = c.wheel.cars[i];
-        v(wheelKeys[i][0], w.enabled);
-        v(wheelKeys[i][1], w.xMm, -400.f, 400.f);
-        v(wheelKeys[i][2], w.yMm, -700.f, 200.f);
-        v(wheelKeys[i][3], w.zMm, -1000.f, -200.f);
-        v(wheelKeys[i][4], w.tiltDeg, -20.f, 70.f);
-        v(wheelKeys[i][5], w.sizePercent, 70.f, 130.f);
+        const std::string name = "wheel_" + (i < kKnownCars ? w.car : "other" + std::to_string(i - kKnownCars + 1));
+        const auto key = [&name](const char* end) { return name + end; };
+        if (i >= kKnownCars) v(key("_car").c_str(), w.car);
+        v(key("_enabled").c_str(), w.enabled);
+        v(key("_x_mm").c_str(), w.xMm, -400.f, 400.f);
+        v(key("_y_mm").c_str(), w.yMm, -700.f, 200.f);
+        v(key("_z_mm").c_str(), w.zMm, -1000.f, -200.f);
+        v(key("_tilt_deg").c_str(), w.tiltDeg, -20.f, 75.f);
+        v(key("_yaw_deg").c_str(), w.yawDeg, -30.f, 30.f);
+        v(key("_size_percent").c_str(), w.sizePercent, 70.f, 130.f);
+        v(key("_found").c_str(), w.found);
+        v(key("_grip_radius_mm").c_str(), w.gripRadiusMm, 0.f, 40.f);
+        v(key("_grip_left").c_str(), w.grips[0]);
+        v(key("_grip_right").c_str(), w.grips[1]);
     }
 
     v("pad_enabled", c.pad.enabled);
@@ -138,6 +145,27 @@ struct Reader {
     void operator()(const char* name, std::string& field) const {
         if (key == name) field = cleanLabel(value);
     }
+    // Punkte als Folge von Zahlen. Ist eine davon ungültig, zählt die ganze Zeile nicht.
+    void operator()(const char* name, std::vector<Vec3>& field) const {
+        if (key != name) return;
+        std::vector<float> numbers;
+        const char* at = value.data();
+        const char* const end = at + value.size();
+        while (at < end && numbers.size() < 3 * 64) {
+            if (*at == ' ') {
+                ++at;
+                continue;
+            }
+            float number = 0;
+            const auto [ptr, ec] = std::from_chars(at, end, number);
+            if (ec != std::errc{} || !(std::fabs(number) < 1000)) return;
+            numbers.push_back(number);
+            at = ptr;
+        }
+        if (numbers.size() % 3) return;
+        field.clear();
+        for (size_t i = 0; i < numbers.size(); i += 3) field.push_back({numbers[i], numbers[i + 1], numbers[i + 2]});
+    }
 };
 
 struct Writer {
@@ -155,12 +183,40 @@ struct Writer {
     void operator()(const char* name, std::string& field) const {
         out += std::string(name) + " = " + cleanLabel(field) + "\n";
     }
+    void operator()(const char* name, std::vector<Vec3>& field) const {
+        if (field.empty()) return;
+        out += std::string(name) + " =";
+        for (const Vec3& p : field) {
+            for (const float number : {p.x, p.y, p.z}) {
+                char buf[32];
+                const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), number, std::chars_format::fixed, 1);
+                out += " " + std::string(buf, ptr);
+            }
+        }
+        out += "\n";
+    }
 };
 
 }  // namespace
 
+WheelConfig::WheelConfig() : cars(kKnownCars) {
+    for (int i = 0; i < kKnownCars; ++i) {
+        cars[i].car = wheelShape(i).carPath;
+        completeShape(cars[i]);
+    }
+}
+
+int WheelConfig::indexOf(std::string_view carPath) const {
+    if (const int known = carFromPath(carPath); known >= 0) return known;
+    for (size_t i = kKnownCars; i < cars.size() && !carPath.empty(); ++i) {
+        if (cars[i].car == carPath) return static_cast<int>(i);
+    }
+    return -1;
+}
+
 Config Config::parse(const std::string& text) {
     Config c;
+    c.wheel.cars.resize(kMaxCars);
     std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
@@ -171,6 +227,10 @@ Config Config::parse(const std::string& text) {
         visit(c, Reader{key, value});
     }
     normalizePad(c.pad);
+    // Nur Lenkräder mit Namen und Form sind zu gebrauchen.
+    const auto useless = [](const WheelPlacement& w) { return w.car.empty() || w.grips[0].size() < 2 || w.grips[1].size() < 2; };
+    c.wheel.cars.erase(std::remove_if(c.wheel.cars.begin() + kKnownCars, c.wheel.cars.end(), useless), c.wheel.cars.end());
+    for (WheelPlacement& w : c.wheel.cars) completeShape(w);
     return c;
 }
 

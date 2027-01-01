@@ -18,6 +18,8 @@
 #include "core/pad.h"
 #include "core/telemetry.h"
 #include "core/wheel.h"
+#include "core/wheel_finder.h"
+#include "depth_scene.h"
 #include "test_hands.h"
 
 using namespace vra;
@@ -229,11 +231,11 @@ static void testHoloWindow() {
 static void testTelemetry() {
     const auto memory = test::telemetry("bmwm4gt3", -0.75f, true, 0, 0, 4);
     const TelemetryLayout layout = readTelemetryLayout(memory);
-    CHECK(layout.car == 0);
+    CHECK(layout.car == "bmwm4gt3");
     const CarState state = readCarState(memory, layout);
-    CHECK(state.car == 0 && state.driving && near(state.steering, -0.75f));
-    CHECK(readTelemetryLayout(test::telemetry("dallarap217", 0, true)).car == 1);
-    CHECK(readTelemetryLayout(test::telemetry("porsche992rgt3", 0, true)).car == -1);
+    CHECK(state.car == "bmwm4gt3" && state.driving && near(state.steering, -0.75f));
+    CHECK(readTelemetryLayout(test::telemetry("dallarap217", 0, true)).car == "dallarap217");
+    CHECK(readTelemetryLayout(test::telemetry("porsche992rgt3", 0, true)).car == "porsche992rgt3");
     CHECK(!state.scene.known);
     const auto sunny = test::telemetry("bmwm4gt3", 0, true, 0, 0, 1, {{"SolarAltitude", 0.5f}, {"YawNorth", 1.5f}, {"Skies", 2}, {"Speed", 33}},
                                        "   SuitDesignStr: 3,ff0000,00ff00,0000ff\n");
@@ -453,7 +455,7 @@ static void testWheel() {
     w.tiltDeg = 30;
     CHECK(transform(wheelPose(w, 0), {0, 0.1f, 0}).z < -0.5f - 0.04f);
 
-    for (int car = 0; car < kCars; ++car) {
+    for (int car = 0; car < kKnownCars; ++car) {
         const WheelShape& shape = wheelShape(car);
         CHECK(carFromPath(shape.carPath) == car);
         const WheelMesh mesh = buildWheelMesh(shape);
@@ -507,7 +509,7 @@ static void testGrip() {
         for (int i = 0; i < frames; ++i) out = grip.apply(h, shape, wheel, 1, kFrame);
         return out;
     };
-    for (int car = 0; car < kCars; ++car) {
+    for (int car = 0; car < kKnownCars; ++car) {
         const WheelShape& shape = wheelShape(car);
         for (const bool left : {false, true}) {
             for (const Vec3 error : {Vec3{}, Vec3{0.03f, 0.02f, -0.02f}, Vec3{-0.02f, -0.03f, 0.04f}}) {
@@ -609,7 +611,7 @@ static float farthestMove(const Hand& a, const Hand& b) {
 static void testDriverHand() {
     constexpr float kFrame = 1 / 90.0f;
     constexpr DriverHand::Options kAll{true, true};
-    for (int car = 0; car < kCars; ++car) {
+    for (int car = 0; car < kKnownCars; ++car) {
         const WheelShape& shape = wheelShape(car);
         WheelPlacement place;
         const auto hold = [&](float steering) { return WheelHold{&shape, wheelPose(place, steering), wheelPose(place, 0), 1}; };
@@ -945,6 +947,65 @@ static void testPadFunctions() {
     CHECK(readPitState({}, {}).services == 0);
 }
 
+// Lenkrad im Tiefenbild finden: bekannte und fremde Autos, auch andersherum gezählte Lenkwinkel.
+static void testWheelFinder() {
+    struct Case {
+        const char* car;
+        bool flatDash, visible, reversed;
+        float tilt, yaw, x, range;  // range: so weit wird gelenkt, in Grad
+    };
+    for (const Case& k : {Case{"bmwm4gt3", false, true, false, 18, 0, 0, 50}, Case{"dallarap217", true, true, false, 24, 0, 5, 40},
+                          Case{"rund", true, true, false, 28, 3, 20, 60}, Case{"rund", false, true, true, 10, -3, -15, 30},
+                          Case{"bmwm4gt3", false, false, false, 18, 0, 0, 50}}) {
+        const int car = carFromPath(k.car);
+        test::Cockpit cockpit{car >= 0 ? wheelShape(car) : test::roundWheel(), {}, k.flatDash, k.visible};
+        WheelPlacement truth;
+        truth.xMm = k.x, truth.yMm = -290, truth.zMm = -510, truth.tiltDeg = k.tilt, truth.yawDeg = k.yaw;
+        cockpit.column = wheelPose(truth, 0);
+        std::mt19937 random(3);
+        WheelFinder finder;
+        CHECK(!finder.ready() && finder.wants(0, 0) && !finder.wants(0, 2) && !finder.wants(3, 0));
+        for (int i = 0; i < 7; ++i) {
+            const float angle = radians(k.range * static_cast<float>(i - 3) / 3 + 1), t = static_cast<float>(i);
+            const Pose eye{axisAngle({0, 1, 0}, 0.15f * std::sin(t * 1.3f)) * axisAngle({1, 0, 0}, -0.3f + 0.1f * std::cos(t * 2)),
+                           {-0.033f + 0.01f * std::sin(t * 2.1f), 0.01f * std::cos(t), 0.01f * t - 0.04f}};
+            DepthImage image = test::look(cockpit, eye, angle, 320, random);
+            image.steering = (k.reversed ? -1 : 1) * (image.steering + 0.01f * std::sin(t * 3));  // die Telemetrie hinkt etwas
+            finder.add(std::move(image));
+        }
+        CHECK(finder.ready());
+        const std::optional<FoundWheel> found = findWheel(finder.images());
+        CHECK(found.has_value() == k.visible);
+        if (!found) continue;
+        WheelPlacement w = found->place;
+        CHECK(near(Vec3{w.xMm, w.yMm, w.zMm}, Vec3{truth.xMm, truth.yMm, truth.zMm}, 3));
+        CHECK(near(w.tiltDeg, truth.tiltDeg, 0.5f) && near(w.yawDeg, truth.yawDeg, 0.5f) && found->steeringReversed == k.reversed && found->grips);
+        // Über die Datei und zurück: Die Hand findet den Griff, wie ihn das Spiel zeigt.
+        Config config;
+        w.car = k.car;
+        if (car >= 0) {
+            config.wheel.cars[car] = w;
+        } else {
+            config.wheel.cars.push_back(w);
+        }
+        const Config loaded = Config::parse(config.serialize());
+        const int index = loaded.wheel.indexOf(k.car);
+        CHECK(index == (car >= 0 ? car : kKnownCars) && loaded.wheel.cars.size() == (car >= 0 ? 2u : 3u));
+        const WheelPlacement& back = loaded.wheel.cars[index];
+        CHECK(back.found && back.enabled && back.shape && back.grips[0].size() == w.grips[0].size() && near(back.gripRadiusMm, w.gripRadiusMm));
+        const Pose toTruth = inverse(cockpit.column) * wheelPose(back, 0);
+        for (const float side : {-1.0f, 1.0f}) {
+            const Vec3 hold{side * 0.15f, cockpit.wheel.holdHeight, 0};
+            const WheelContact got = nearestGrip(*back.shape, 1, hold), wanted = nearestGrip(cockpit.wheel, 1, transform(toTruth, got.point));
+            CHECK(wanted.distance < 0.004f && near(got.radius, wanted.radius, 0.0025f));
+        }
+    }
+    // Kaputte oder leere Einträge fallen weg.
+    CHECK(Config::parse("wheel_other1_car = x\nwheel_other1_found = 1\n").wheel.cars.size() == 2);
+    CHECK(Config::parse("wheel_other1_car = x\nwheel_other1_grip_left = 1 2 3 4 5 6\nwheel_other1_grip_right = 1 2 3 4 a 6\n").wheel.cars.size() == 2);
+    CHECK(Config{}.wheel.indexOf("") == -1 && Config{}.wheel.indexOf("mx5") == -1);
+}
+
 int main() {
     testMath();
     testConfig();
@@ -959,6 +1020,7 @@ int main() {
     testShifts();
     testDriverHand();
     testWheel();
+    testWheelFinder();
     testGrip();
     testPad();
     testPadFunctions();

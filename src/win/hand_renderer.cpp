@@ -25,6 +25,16 @@ struct Constants {
 };
 static_assert(sizeof(Constants) % 16 == 0);
 
+struct SceneConstants {
+    struct {
+        Mat34 toPixel;
+        int32_t rect[4];
+        float inverse[2];
+        int32_t slice, used;
+    } scenes[2];
+};
+static_assert(sizeof(SceneConstants) % 16 == 0);
+
 struct WheelConstants {
     Mat34 world;
     Mat44 viewProjection;
@@ -158,10 +168,12 @@ bool HandRenderer::init(ID3D11Device* device, const HandMesh& mesh) {
         logLine("Handdarstellung: Direct3D-Objekte: 0x%08lX", hr);
         return false;
     }
-    return createTextures() && createWheels();
+    const CD3D11_BUFFER_DESC scene(sizeof(SceneConstants), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
+    if (!ok(device->CreateBuffer(&scene, nullptr, &m_scene))) return false;
+    return createTextures() && createWheelShaders();
 }
 
-bool HandRenderer::createWheels() {
+bool HandRenderer::createWheelShaders() {
     const auto& [vs, ps] = wheelShaders();
     if (!vs || !ps) return false;
     const D3D11_INPUT_ELEMENT_DESC layout[] = {
@@ -173,22 +185,36 @@ bool HandRenderer::createWheels() {
     if (SUCCEEDED(hr)) hr = m_device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &m_wheelPs);
     if (SUCCEEDED(hr)) hr = m_device->CreateInputLayout(layout, ARRAYSIZE(layout), vs->GetBufferPointer(), vs->GetBufferSize(), &m_wheelLayout);
     if (SUCCEEDED(hr)) hr = m_device->CreateBuffer(&constants, nullptr, &m_wheelConstants);
-    for (int car = 0; car < kCars; ++car) {
-        const WheelMesh mesh = buildWheelMesh(wheelShape(car));
-        Wheel& wheel = m_wheels[car];
-        const CD3D11_BUFFER_DESC vb(static_cast<UINT>(mesh.vertices.size() * sizeof(WheelVertex)), D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE);
-        const CD3D11_BUFFER_DESC ib(static_cast<UINT>(mesh.indices.size() * sizeof(uint32_t)), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE);
-        const D3D11_SUBRESOURCE_DATA vbData{mesh.vertices.data()}, ibData{mesh.indices.data()};
-        if (SUCCEEDED(hr)) hr = m_device->CreateBuffer(&vb, &vbData, &wheel.vertices);
-        if (SUCCEEDED(hr)) hr = m_device->CreateBuffer(&ib, &ibData, &wheel.indices);
-        wheel.indexCount = static_cast<UINT>(mesh.indices.size());
-    }
     if (FAILED(hr)) logLine("Handdarstellung: Lenkrad: 0x%08lX", hr);
     return SUCCEEDED(hr);
 }
 
+const HandRenderer::Wheel* HandRenderer::wheelFor(const std::shared_ptr<const WheelShape>& shape) {
+    if (!shape) return nullptr;
+    for (const Wheel& wheel : m_wheels) {
+        if (wheel.shape == shape) return &wheel;
+    }
+    const WheelMesh mesh = buildWheelMesh(*shape);
+    if (mesh.indices.empty()) return nullptr;
+    Wheel wheel{shape, nullptr, nullptr, static_cast<UINT>(mesh.indices.size())};
+    const CD3D11_BUFFER_DESC vb(static_cast<UINT>(mesh.vertices.size() * sizeof(WheelVertex)), D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE);
+    const CD3D11_BUFFER_DESC ib(static_cast<UINT>(mesh.indices.size() * sizeof(uint32_t)), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE);
+    const D3D11_SUBRESOURCE_DATA vbData{mesh.vertices.data()}, ibData{mesh.indices.data()};
+    HRESULT hr = m_device->CreateBuffer(&vb, &vbData, &wheel.vertices);
+    if (SUCCEEDED(hr)) hr = m_device->CreateBuffer(&ib, &ibData, &wheel.indices);
+    if (FAILED(hr)) {
+        logLine("Handdarstellung: Lenkrad: 0x%08lX", hr);
+        return nullptr;
+    }
+    if (m_wheels.size() >= 4) m_wheels.erase(m_wheels.begin());
+    m_wheels.push_back(std::move(wheel));
+    return &m_wheels.back();
+}
+
 bool HandRenderer::drawWheel(ID3D11DeviceContext* context, const WheelView& view, const Mat44& viewProjection, Vec3 eye) {
-    const Wheel& wheel = m_wheels[std::clamp(view.car, 0, kCars - 1)];
+    const Wheel* found = wheelFor(view.shape);
+    if (!found) return false;
+    const Wheel& wheel = *found;
     WheelConstants constants{};
     const Quat& q = view.pose.q;
     constants.world = fromColumns(rotate(q, {1, 0, 0}), rotate(q, {0, 1, 0}), rotate(q, {0, 0, 1}), view.pose.p);
@@ -286,7 +312,7 @@ bool HandRenderer::ensureTargets(DXGI_FORMAT format, uint32_t size) {
 
 bool HandRenderer::render(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Vec3 eye,
                           const HandConfig& style, float alpha, ID3D11Texture2D* target, DXGI_FORMAT format,
-                          uint32_t size, const WheelView* wheel, const SceneLight& light) {
+                          uint32_t size, const WheelView* wheel, const SceneLight& light, std::span<const DepthView> depth) {
     if (!ensureTargets(format, size)) return false;
 
     const float clear[4] = {};
@@ -328,9 +354,17 @@ bool HandRenderer::render(ID3D11DeviceContext* context, std::span<const Hand> ha
         context->VSSetConstantBuffers(0, 1, m_constants.GetAddressOf());
         context->PSSetShader(m_ps.Get(), nullptr, 0);
         context->PSSetConstantBuffers(0, 1, m_constants.GetAddressOf());
-        ID3D11ShaderResourceView* textures[kTextures];
+        ID3D11ShaderResourceView* textures[kTextures + 2] = {};
         for (UINT i = 0; i < kTextures; ++i) textures[i] = m_textures[i].Get();
-        context->PSSetShaderResources(0, kTextures, textures);
+        SceneConstants scene{};
+        for (size_t i = 0; i < std::min<size_t>(depth.size(), 2); ++i) {
+            const DepthView& view = depth[i];
+            scene.scenes[i] = {view.toPixel, {view.left, view.top, view.right, view.bottom}, {view.invNear, view.invScale}, view.slice, 1};
+            textures[kTextures + i] = view.texture.Get();
+        }
+        if (!upload(context, m_scene.Get(), &scene, sizeof(scene))) return false;
+        context->PSSetConstantBuffers(1, 1, m_scene.GetAddressOf());
+        context->PSSetShaderResources(0, kTextures + 2, textures);
         context->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
         for (const Hand& hand : hands) {
             computeSkin(hand, constants.bones);
@@ -339,6 +373,8 @@ bool HandRenderer::render(ID3D11DeviceContext* context, std::span<const Hand> ha
             context->DrawIndexed(m_indexCount, 0, 0);
         }
         ID3D11RenderTargetView* none = nullptr;
+        ID3D11ShaderResourceView* nothing[2] = {};
+        context->PSSetShaderResources(kTextures, 2, nothing);  // die Tiefe gehört dem Spiel
         context->OMSetRenderTargets(1, &none, nullptr);
     }
     context->ResolveSubresource(target, 0, m_color.Get(), 0, format);

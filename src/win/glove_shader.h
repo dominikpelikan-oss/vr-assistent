@@ -16,6 +16,20 @@ cbuffer Constants : register(b0) {
     float brightness;
     float4 toSun, sun, sky, ground;
 };
+// Tiefe des Spiels, damit Lenkrad und Cockpit die Hand verdecken. Siehe DepthView.
+struct SceneView {
+    row_major float3x4 toPixel;
+    int4 rect;       // links, oben, rechts, unten
+    float2 inverse;  // 1 / Abstand = x + y * Tiefenwert
+    int slice;
+    int used;
+};
+cbuffer Scene : register(b1) {
+    SceneView scene0, scene1;  // die zweite nur, wenn das Spiel die Mitte schärfer zeichnet
+};
+Texture2DArray<float> sceneDepth0 : register(t6);
+Texture2DArray<float> sceneDepth1 : register(t7);
+
 struct VsIn {
     float3 position : POSITION;
     float3 normal : NORMAL;
@@ -242,7 +256,41 @@ float glossy(float3 n, float3 v, float3 l, float rough) {  // GGX
     return d * g * fresnel * nl;
 }
 
+// Bildpunkt und Blicktiefe in einer Ansicht des Spiels.
+float3 scenePoint(SceneView s, float3 world) {
+    float3 h = mul(s.toPixel, float4(world, 1));
+    return float3(h.xy / max(h.z, 1e-4) - 0.5, h.z);
+}
+int4 sceneTexel(SceneView s, float3 at, int x, int y) {
+    return int4(clamp(int2(floor(at.xy)) + int2(x, y), s.rect.xy, s.rect.zw - 1), s.slice, 0);
+}
+// Ein paar Millimeter darf die Hand eintauchen: Sie hält das Lenkrad, und ein Handschuh gibt nach.
+float sceneFree(SceneView s, float3 at, float4 d) {
+    const float kSink = 0.005, kSoft = 0.004;
+    float4 distance = 1 / max(s.inverse.x + s.inverse.y * d, 1e-4);
+    float4 free = 1 - saturate((at.z - distance - kSink) / kSoft);
+    float2 f = frac(at.xy);
+    return lerp(lerp(free.x, free.y, f.x), lerp(free.z, free.w, f.x), f.y);
+}
+// Wie viel von dieser Stelle vor dem liegt, was das Spiel dort zeigt.
+float inFront(float3 world) {
+    float free = 1;
+    float3 at = scenePoint(scene0, world);
+    bool outside = at.x < scene0.rect.x || at.y < scene0.rect.y || at.x >= scene0.rect.z - 1 || at.y >= scene0.rect.w - 1;
+    if (scene0.used && !(outside && scene1.used)) {
+        free = sceneFree(scene0, at, float4(sceneDepth0.Load(sceneTexel(scene0, at, 0, 0)), sceneDepth0.Load(sceneTexel(scene0, at, 1, 0)),
+                                            sceneDepth0.Load(sceneTexel(scene0, at, 0, 1)), sceneDepth0.Load(sceneTexel(scene0, at, 1, 1))));
+    } else if (scene1.used) {
+        at = scenePoint(scene1, world);
+        free = sceneFree(scene1, at, float4(sceneDepth1.Load(sceneTexel(scene1, at, 0, 0)), sceneDepth1.Load(sceneTexel(scene1, at, 1, 0)),
+                                            sceneDepth1.Load(sceneTexel(scene1, at, 0, 1)), sceneDepth1.Load(sceneTexel(scene1, at, 1, 1))));
+    }
+    return free;
+}
+
 float4 psMain(VsOut i) : SV_Target {
+    float free = inFront(i.world);
+    if (free < 0.02) discard;
     float3 rest = normalize(i.normal);
     float3 dx = ddx(i.rest), dy = ddy(i.rest);
 
@@ -348,6 +396,7 @@ float4 psMain(VsOut i) : SV_Target {
     uint2 pixel = uint2(i.clip.xy) & 3;
     uint mixed = pixel.x ^ pixel.y;
     uint order = ((mixed & 1) << 3) | ((pixel.y & 1) << 2) | (mixed & 2) | ((pixel.y & 2) >> 1);  // Bayer 4x4
+    visible *= free;
     float a = floor(visible * SAMPLES + (order + 0.5) / 16) / SAMPLES;  // wird zur Zahl der belegten Abtastpunkte
     return float4(saturate(lit * brightness) * a, a);
 }

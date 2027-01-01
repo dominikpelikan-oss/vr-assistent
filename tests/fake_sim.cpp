@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/telemetry.h"
+#include "sim_scene.h"
 #include "test_hands.h"
 #include "win/xr_api.h"
 
@@ -81,7 +82,7 @@ int main(int argc, char** argv) {
     const char* stopFile = std::getenv("SIM_STOP");
     const auto drive = [steer](int gear) {
         return test::telemetry(std::getenv("SIM_CAR"), steer ? test::steeringAt(clockSeconds()) : 0.2f, true, 0x10, 40, gear,  // Tanken ist angewählt
-                               {{"Speed", 0}, {"SolarAltitude", 0.5f}, {"SolarAzimuth", 1.0f}, {"YawNorth", 0.7f}, {"Skies", 1}, {"Precipitation", 0}},
+                               {{"Speed", 0.0f}, {"SolarAltitude", 0.5f}, {"SolarAzimuth", 1.0f}, {"YawNorth", 0.7f}, {"Skies", 1.0f}, {"Precipitation", 0.0f}},
                                "   SuitDesignStr: 3,111111,ffcc00,ffffff\n");
     };
     void* telemetry = nullptr;
@@ -123,11 +124,13 @@ int main(int argc, char** argv) {
         EXPECT(window && RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard)), "Fenster");
     }
 
-    const char* extensions[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
+    // SIM_DEPTH: Cockpit zeichnen und der Laufzeit auch seine Tiefe geben.
+    const bool withDepth = std::getenv("SIM_DEPTH");
+    const char* extensions[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME, XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME};
     XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
     std::strcpy(info.applicationInfo.applicationName, "iRacing-Attrappe");
     info.applicationInfo.apiVersion = XR_API_VERSION_1_0;
-    info.enabledExtensionCount = 1;
+    info.enabledExtensionCount = withDepth ? 2 : 1;
     info.enabledExtensionNames = extensions;
     XrInstance instance;
     REQUIRE_XR(xrCreateInstance(&info, &instance));
@@ -172,6 +175,30 @@ int main(int argc, char** argv) {
     {
         Swapchain eyes[2];
         for (Swapchain& s : eyes) EXPECT(s.create(api, session, 512, 512), "Swapchain");
+
+        ComPtr<ID3D11Query> drawn;
+        const CD3D11_QUERY_DESC query(D3D11_QUERY_EVENT);
+        EXPECT(SUCCEEDED(device->CreateQuery(&query, &drawn)), "Abfrage");
+
+        // Die Tiefe beider Augen liegt in zwei Schichten derselben Swapchain.
+        test::SimScene scene;
+        XrSwapchain depthChain = XR_NULL_HANDLE;
+        std::vector<XrSwapchainImageD3D11KHR> depthImages;
+        if (withDepth) {
+            const std::string car = std::getenv("SIM_CAR") ? std::getenv("SIM_CAR") : "";
+            EXPECT(scene.init(device.Get(), carFromPath(car) >= 0 ? wheelShape(carFromPath(car)) : test::roundWheel(), 512, eyes[0].format()), "Cockpit");
+            XrSwapchainCreateInfo create{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+            create.usageFlags = XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+            create.format = DXGI_FORMAT_D32_FLOAT;
+            create.sampleCount = create.faceCount = create.mipCount = 1;
+            create.width = create.height = 512;
+            create.arraySize = 2;
+            REQUIRE_XR(api.CreateSwapchain(session, &create, &depthChain));
+            uint32_t images = 0;
+            REQUIRE_XR(api.EnumerateSwapchainImages(depthChain, 0, &images, nullptr));
+            depthImages.assign(images, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+            REQUIRE_XR(api.EnumerateSwapchainImages(depthChain, images, &images, reinterpret_cast<XrSwapchainImageBaseHeader*>(depthImages.data())));
+        }
 
         // Auffälliger Zustand, der nach xrEndFrame unverändert sein muss.
         ComPtr<ID3D11Texture2D> own;
@@ -248,6 +275,15 @@ int main(int argc, char** argv) {
 
             XrCompositionLayerProjectionView layerViews[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                                               {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+            XrCompositionLayerDepthInfoKHR depthInfo[2] = {{XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR}, {XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR}};
+            uint32_t depthImage = 0;
+            if (withDepth) {
+                REQUIRE_XR(api.AcquireSwapchainImage(depthChain, nullptr, &depthImage));
+                XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+                wait.timeout = XR_INFINITE_DURATION;
+                REQUIRE_XR(api.WaitSwapchainImage(depthChain, &wait));
+            }
+            const float angle = !telemetry ? 0 : steer ? test::steeringAt(clockSeconds()) : 0.2f;
             for (int i = 0; i < 2; ++i) {
                 ID3D11Texture2D* texture = eyes[i].acquire();
                 EXPECT(texture, "kein Bild");
@@ -256,11 +292,21 @@ int main(int argc, char** argv) {
                 device->CreateRenderTargetView(texture, &desc, &view);
                 const float cockpit[4] = {0.10f, 0.13f, 0.11f, 1};
                 context->ClearRenderTargetView(view.Get(), cockpit);
+                if (withDepth) {
+                    view.Reset();
+                    scene.draw(context.Get(), texture, depthImages[depthImage].texture, i, views[i].pose, views[i].fov, wheelPose(test::gameWheel(), angle));
+                    auto& d = depthInfo[i];
+                    d.subImage = {depthChain, {{0, 0}, {512, 512}}, static_cast<uint32_t>(i)};
+                    d.minDepth = 0, d.maxDepth = 1;
+                    d.nearZ = INFINITY, d.farZ = test::SimScene::kNear;  // umgekehrt, wie in vielen Spielen
+                    layerViews[i].next = &d;
+                }
                 eyes[i].release();
                 layerViews[i].pose = views[i].pose;
                 layerViews[i].fov = views[i].fov;
                 layerViews[i].subImage = eyes[i].subImage();
             }
+            if (withDepth) EXPECT(XR_SUCCEEDED(api.ReleaseSwapchainImage(depthChain, nullptr)), "Tiefenbild zurückgeben");
             XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
             projection.space = space;
             projection.viewCount = 2;
@@ -295,10 +341,16 @@ int main(int argc, char** argv) {
             EXPECT(target == ownView, "Renderziel verändert (Bild %d)", submitted);
             EXPECT(topology == D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP, "Topologie verändert (Bild %d)", submitted);
             EXPECT(buffer == ownBuffer, "Konstantenpuffer verändert (Bild %d)", submitted);
+            if (withDepth) {
+                // Wie ein Spiel nicht weiter vorauseilen, als die Grafik hinterherkommt.
+                context->End(drawn.Get());
+                while (context->GetData(drawn.Get(), nullptr, 0, 0) == S_FALSE) Sleep(1);
+            }
             if (submitted < loadingFrames) Sleep(loadingPause);
             if (stopFile && submitted % 10 == 0 && GetFileAttributesA(stopFile) != INVALID_FILE_ATTRIBUTES) submitted = frames - 1;
             if (++submitted == frames) REQUIRE_XR(api.RequestExitSession(session));
         }
+        if (depthChain != XR_NULL_HANDLE) EXPECT(XR_SUCCEEDED(api.DestroySwapchain(depthChain)), "Tiefenbild freigeben");
         std::fprintf(g_out, "Bilder: %d\n", submitted);
         if (!keys.empty()) {
             std::fprintf(g_out, "Nachrichten:%s\nRohdaten:%s\nBefehle:%s\n", g_messages.c_str(), g_raw.c_str(), g_commands.c_str());

@@ -51,6 +51,7 @@ std::recursive_mutex g_mutex;
 FILE* g_log = nullptr;
 std::string g_out, g_name;
 std::set<int> g_shots;
+bool g_depthUnreadable = false;  // MOCK_DEPTH_COPY: Tiefenbilder lassen sich nur kopieren
 bool g_reject = false, g_still = false, g_look = false, g_recentered = false;
 std::string g_recenterFile;
 
@@ -251,9 +252,9 @@ void saveShot(const XrFrameEndInfo& info) {
 // OpenXR-Funktionen
 
 XrResult XRAPI_CALL mockEnumerateInstanceExtensionProperties(const char*, uint32_t capacity, uint32_t* count, XrExtensionProperties* out) {
-    const char* names[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME, XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME};
-    *count = 2;
-    for (uint32_t i = 0; i < std::min(capacity, 2u); ++i) {
+    const char* names[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME, XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME, XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME};
+    *count = 3;
+    for (uint32_t i = 0; i < std::min(capacity, 3u); ++i) {
         strcpy_s(out[i].extensionName, names[i]);
         out[i].extensionVersion = 1;
     }
@@ -266,6 +267,7 @@ XrResult XRAPI_CALL mockCreateInstance(const XrInstanceCreateInfo* info, XrInsta
     g_still = env("MOCK_STILL") == "1";
     g_look = env("MOCK_LOOK") == "1";
     g_recenterFile = env("MOCK_RECENTER");
+    g_depthUnreadable = !env("MOCK_DEPTH_COPY").empty();
     g_shots.clear();
     const std::string shots = env("MOCK_SHOTS");
     for (size_t p = 0; p < shots.size(); p = shots.find(',', p) == std::string::npos ? shots.size() : shots.find(',', p) + 1) {
@@ -400,10 +402,11 @@ XrResult XRAPI_CALL mockEnumerateViewConfigurationViews(XrInstance, XrSystemId, 
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL mockEnumerateSwapchainFormats(XrSession, uint32_t capacity, uint32_t* count, int64_t* formats) {
-    *count = 2;
-    if (capacity >= 2) {
+    *count = 3;
+    if (capacity >= 3) {
         formats[0] = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
         formats[1] = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        formats[2] = DXGI_FORMAT_D32_FLOAT;
     }
     return XR_SUCCESS;
 }
@@ -412,9 +415,14 @@ XrResult XRAPI_CALL mockCreateSwapchain(XrSession, const XrSwapchainCreateInfo* 
     auto chain = std::make_unique<MockSwapchain>();
     chain->info = *info;
     // Wie viele echte Laufzeiten: Texturen ohne festes Format.
-    const CD3D11_TEXTURE2D_DESC desc(info->format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ? DXGI_FORMAT_B8G8R8A8_TYPELESS
-                                                                                    : DXGI_FORMAT_R8G8B8A8_TYPELESS,
-                                     info->width, info->height, 1, 1, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+    CD3D11_TEXTURE2D_DESC desc(info->format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ? DXGI_FORMAT_B8G8R8A8_TYPELESS
+                                                                              : DXGI_FORMAT_R8G8B8A8_TYPELESS,
+                               info->width, info->height, info->arraySize, 1, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+    if (info->format == DXGI_FORMAT_D32_FLOAT) {
+        desc.Format = DXGI_FORMAT_R32_TYPELESS;
+        desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        if (info->usageFlags & XR_SWAPCHAIN_USAGE_SAMPLED_BIT && !g_depthUnreadable) desc.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
+    }
     for (int i = 0; i < 3; ++i) {
         ComPtr<ID3D11Texture2D> texture;
         if (FAILED(g_device->CreateTexture2D(&desc, nullptr, &texture))) return XR_ERROR_RUNTIME_FAILURE;
@@ -500,7 +508,7 @@ void checkImage(const XrSwapchainSubImage& sub) {
     const auto& r = sub.imageRect;
     RULE(r.offset.x >= 0 && r.offset.y >= 0 && r.extent.width > 0 && r.extent.height > 0 &&
              r.offset.x + r.extent.width <= static_cast<int>(chain->info.width) &&
-             r.offset.y + r.extent.height <= static_cast<int>(chain->info.height) && sub.imageArrayIndex == 0,
+             r.offset.y + r.extent.height <= static_cast<int>(chain->info.height) && sub.imageArrayIndex < chain->info.arraySize,
          "Bildausschnitt ausserhalb der Swapchain");
 }
 
@@ -515,7 +523,12 @@ XrResult XRAPI_CALL mockEndFrame(XrSession, const XrFrameEndInfo* info) {
         if (header->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
             const auto& l = *reinterpret_cast<const XrCompositionLayerProjection*>(header);
             RULE(l.viewCount == 2, "Projektionsebene mit %u Ansichten", l.viewCount);
-            for (uint32_t v = 0; v < l.viewCount; ++v) checkImage(l.views[v].subImage);
+            for (uint32_t v = 0; v < l.viewCount; ++v) {
+                checkImage(l.views[v].subImage);
+                for (auto* p = static_cast<const XrBaseInStructure*>(l.views[v].next); p; p = p->next) {
+                    if (p->type == XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR) checkImage(reinterpret_cast<const XrCompositionLayerDepthInfoKHR*>(p)->subImage);
+                }
+            }
         } else if (header->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
             const auto& q = *reinterpret_cast<const XrCompositionLayerQuad*>(header);
             checkImage(q.subImage);

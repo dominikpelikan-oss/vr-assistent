@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
                 drivers[side].update(side == 0, t < 1.8f ? &seen : nullptr, &hold, {true, true}, kStep);
                 hands[side] = drivers[side].shown();
             }
-            const WheelView view{0, hold.wheel, 1, 1};
+            const WheelView view{WheelConfig().cars[0].shape, hold.wheel, 1, 1};
             HoloWindow window;
             window.pose.p = {0, 0, -0.5f};
             window.halfSize = 0.23f;
@@ -162,7 +162,7 @@ int main(int argc, char** argv) {
             WheelPlacement placement;
             placement.xMm = placement.yMm = 0;
             placement.zMm = -500;
-            const WheelView view{0, wheelPose(placement, 0), 1, 0};
+            const WheelView view{WheelConfig().cars[0].shape, wheelPose(placement, 0), 1, 0};
             Hand hands[2];
             for (const bool left : {true, false}) hands[left ? 0 : 1] = transformHand(view.pose, handAtWheel(curled(-0.62f, -0.25f), left, 0, {}));
             HoloWindow window;
@@ -199,7 +199,8 @@ int main(int argc, char** argv) {
     }
     // Beide Hände am Lenkrad, so ungenau gemessen wie vom Sensor: links im Bild die Messung, dann
     // der Griff, von der Seite, und so, wie es im Spiel bleibt (das Lenkrad zeichnet dort iRacing).
-    for (int car = 0; car < kCars; ++car) {
+    for (int car = 0; car < kKnownCars; ++car) {
+        const std::shared_ptr<const WheelShape> shape = WheelConfig().cars[car].shape;
         const Hand right = curled(-0.5f, -0.2f);
         const Hand seen[2] = {handAtWheel(right, true, car, {0.02f, 0.01f, 0.03f}), handAtWheel(right, false, car, {-0.02f, 0.025f, 0.03f})};
         struct Shot {
@@ -218,7 +219,7 @@ int main(int argc, char** argv) {
             WheelPlacement placement;
             placement.xMm = placement.yMm = 0;
             placement.zMm = -1000 * shot.distance;
-            WheelView view{car, wheelPose(placement, shot.steering), 1, shot.opacity};
+            WheelView view{shape, wheelPose(placement, shot.steering), 1, shot.opacity};
             if (shot.turn != 0) view.pose.q = axisAngle({0, 1, 0}, shot.turn) * view.pose.q;
             Hand hands[2];
             const bool close = std::string(shot.name).starts_with("nah"), lost = close || shot.pull || std::string(shot.name).starts_with("verloren");
