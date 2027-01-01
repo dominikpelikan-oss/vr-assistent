@@ -137,19 +137,35 @@ int main(int argc, char** argv) {
         struct Shot {
             const char* name;
             float steering, turn, distance, halfSize, opacity;
-            bool grip;
+            bool grip, pull = false;
         };
         for (const Shot& shot : {Shot{"gemessen", 0, 0, 0.5f, 0.2f, 1, false}, Shot{"griff", 0, 0, 0.5f, 0.2f, 1, true},
                                  Shot{"lenken", 0.9f, 0, 0.5f, 0.2f, 1, true}, Shot{"seite", 0, 1.1f, 0.5f, 0.2f, 1, true},
-                                 Shot{"hinten", 0, 2.7f, 0.5f, 0.2f, 1, true}, Shot{"spiel", 0, 0, 0.5f, 0.2f, 0, true}}) {
+                                 Shot{"hinten", 0, 2.7f, 0.5f, 0.2f, 1, true}, Shot{"spiel", 0, 0, 0.5f, 0.2f, 0, true},
+                                 // Beide Hände verloren und am Lenkrad abgelegt, darunter beim Ziehen der Wippen.
+                                 Shot{"verloren", 0, 0, 0.5f, 0.2f, 1, true}, Shot{"verloren_lenken", 1.6f, 0, 0.5f, 0.2f, 1, true},
+                                 Shot{"schalten", 0, 0, 0.5f, 0.2f, 1, true, true}, Shot{"schalten_seite", 0, 1.1f, 0.5f, 0.2f, 1, true, true},
+                                 Shot{"schalten_hinten", 0, 2.7f, 0.5f, 0.2f, 1, true, true}, Shot{"schalten_spiel", 0, 0, 0.5f, 0.2f, 0, true, true},
+                                 Shot{"nah_halten", 0, 0, 0.5f, 0.1f, 1, true}, Shot{"nah_schalten", 0, 0, 0.5f, 0.1f, 1, true, true}}) {
             WheelPlacement placement;
             placement.xMm = placement.yMm = 0;
             placement.zMm = -1000 * shot.distance;
             WheelView view{car, wheelPose(placement, shot.steering), 1, shot.opacity};
             if (shot.turn != 0) view.pose.q = axisAngle({0, 1, 0}, shot.turn) * view.pose.q;
             Hand hands[2];
+            const bool close = std::string(shot.name).starts_with("nah"), lost = close || shot.pull || std::string(shot.name).starts_with("verloren");
             for (int i = 0; i < 2; ++i) {
                 hands[i] = transformHand(view.pose, seen[i]);
+                if (lost) {
+                    WheelHold hold{&wheelShape(car), view.pose, wheelPose(placement, 0), 1};
+                    if (shot.turn != 0) hold.column.q = axisAngle({0, 1, 0}, shot.turn) * hold.column.q;
+                    DriverHand driver;
+                    driver.update(i == 0, nullptr, &hold, {true, true}, 1 / 90.0f);
+                    if (shot.pull) driver.pullPaddle();
+                    for (int step = 0; step < 9; ++step) driver.update(i == 0, nullptr, &hold, {true, true}, 1 / 90.0f);
+                    hands[i] = driver.shown();
+                    continue;
+                }
                 WheelGrip grip;
                 for (int step = 0; shot.grip && step < 60; ++step) {
                     hands[i] = transformHand(view.pose, seen[i]);
@@ -157,7 +173,7 @@ int main(int argc, char** argv) {
                 }
             }
             HoloWindow window;
-            window.pose.p = {0, 0, -shot.distance};
+            window.pose.p = {close ? 0.12f : 0.0f, close ? 0.01f : 0.0f, -shot.distance};
             window.halfSize = shot.halfSize;
             if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, &view) ||
                 !save(device.Get(), context.Get(), target.Get(), size, folder + "/lenkrad" + std::to_string(car) + "_" + shot.name + ".bmp")) {

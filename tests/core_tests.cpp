@@ -224,7 +224,7 @@ static void testHoloWindow() {
 }
 
 static void testTelemetry() {
-    const auto memory = test::telemetry("bmwm4gt3", -0.75f, true);
+    const auto memory = test::telemetry("bmwm4gt3", -0.75f, true, 0, 0, 4);
     const TelemetryLayout layout = readTelemetryLayout(memory);
     CHECK(layout.car == 0);
     const CarState state = readCarState(memory, layout);
@@ -343,6 +343,18 @@ static void testGrip() {
                 CHECK(same(hold(grip, open, shape, {}, 30), open, 1e-6f));
             }
         }
+        // Gleitet die Hand am Griff entlang, gleitet auch die gezeigte, statt von Knick zu Knick zu springen.
+        for (const float steering : {-0.3f, 0.0f, 0.2f, 0.4f}) {
+            const Pose turned = wheelPose(WheelPlacement{}, steering);
+            Vec3 last;
+            for (int mm = -35; mm <= 35; ++mm) {
+                WheelGrip sliding;
+                const Hand seen = test::handAtWheel(test::curled(-0.62f, -0.25f), false, car, {0.01f, mm * 1e-3f, 0.02f});
+                sliding.apply(transformHand(wheelPose(WheelPlacement{}, 0), seen), shape, turned, 1, 1);
+                CHECK(sliding.holding() && (mm == -35 || length(sliding.rest().p - last) < 0.0155f));
+                last = sliding.rest().p;
+            }
+        }
         // Eine Faust fern vom Lenkrad und eine flache Hand davor bleiben unverändert.
         WheelGrip grip;
         const Hand far = test::handAtWheel(test::curled(-0.62f, -0.25f), false, car, {0.15f, 0, 0.1f});
@@ -360,6 +372,175 @@ static void testGrip() {
     WheelGrip grip;
     const Hand odd = hold(grip, Hand{}, wheelShape(0), {}, 3);
     CHECK(std::isfinite(odd.palm.x) && std::isfinite(odd.joints[1][4].x));
+}
+
+static void testShifts() {
+    constexpr float kFrame = 1 / 90.0f;
+    // Gänge mit der Zahl der Bilder, in denen sie anstehen. Ergebnis: alle erkannten Schaltvorgänge.
+    const auto run = [](std::initializer_list<std::pair<int, int>> gears) {
+        ShiftWatch watch;
+        std::string out;
+        for (const auto& [gear, frames] : gears) {
+            for (int i = 0; i < frames; ++i) {
+                const int shift = watch.update(true, gear, kFrame);
+                if (shift) out += shift > 0 ? '+' : '-';
+            }
+        }
+        return out;
+    };
+    CHECK(run({{3, 10}}).empty());                            // einsteigen ist kein Schalten
+    CHECK(run({{0, 50}, {1, 10}, {2, 10}}) == "++");
+    CHECK(run({{2, 10}, {0, 5}, {3, 10}, {0, 5}, {4, 10}}) == "++");       // mit kurzem Leerlauf dazwischen
+    CHECK(run({{4, 10}, {0, 5}, {3, 2}, {0, 4}, {2, 1}, {1, 10}}) == "---");
+    CHECK(run({{1, 10}, {0, 60}, {-1, 10}, {0, 60}, {1, 9}}) == "--++");  // langsam in den Rückwärtsgang und zurück
+    CHECK(run({{1, 10}, {0, 5}, {-1, 10}}) == "-");
+    CHECK(run({{3, 10}, {0, 4}, {3, 10}}).empty());           // verschaltet: derselbe Gang wieder drin
+    CHECK(run({{5, 10}, {0, 200}, {1, 5}}) == "+");           // zurückgesetzt, dann angefahren
+    ShiftWatch watch;
+    CHECK(watch.update(true, 2, kFrame) == 0 && watch.update(false, 0, kFrame) == 0 && watch.update(true, 1, kFrame) == 0);
+}
+
+// Kleinster Abstand eines Fingers zu allen Rohren des Lenkrads.
+static float clearOfWheel(const WheelShape& shape, const Hand& h, int f) {
+    WheelShape all = shape;
+    for (WheelTube& tube : all.tubes) tube.grip = true;
+    return gap(all, h, f);
+}
+
+static float farthestMove(const Hand& a, const Hand& b) {
+    float most = std::max(length(a.wrist - b.wrist), length(a.elbow - b.elbow));
+    for (int f = 0; f < kFingers; ++f)
+        for (int j = 0; j < kFingerJoints; ++j) most = std::max(most, length(a.joints[f][j] - b.joints[f][j]));
+    return most;
+}
+
+static void testDriverHand() {
+    constexpr float kFrame = 1 / 90.0f;
+    constexpr DriverHand::Options kAll{true, true};
+    for (int car = 0; car < kCars; ++car) {
+        const WheelShape& shape = wheelShape(car);
+        WheelPlacement place;
+        const auto hold = [&](float steering) { return WheelHold{&shape, wheelPose(place, steering), wheelPose(place, 0), 1}; };
+        for (const bool left : {false, true}) {
+            const float side = left ? -1.0f : 1.0f;
+            const WheelHold straight = hold(0);
+            // Ohne je gesehen worden zu sein: Die Hand hält das Lenkrad auf ihrer Seite, alle Finger liegen auf.
+            DriverHand never;
+            CHECK(never.update(left, nullptr, &straight, kAll, kFrame) && never.parked());
+            const Hand parked = transformHand(inverse(straight.wheel), never.shown());
+            CHECK(parked.left == left && parked.palm.x * side > 0.1f && std::fabs(parked.palm.y) < 0.06f);
+            for (int f = 0; f < kFingers; ++f) CHECK(gap(shape, parked, f) > -0.0025f && (f == 0 || gap(shape, parked, f) < 0.003f));
+            // Ohne Lenkrad oder auf Wunsch verschwindet sie wie bisher.
+            CHECK(!DriverHand{}.update(left, nullptr, nullptr, kAll, kFrame));
+            CHECK(!DriverHand{}.update(left, nullptr, &straight, {false, true}, kFrame));
+
+            // Am Griff verloren: bleibt dort, lenkt mit und springt nirgends, auch nicht bei der Rückkehr.
+            const Hand seen = test::handAtWheel(test::curled(-0.62f, -0.25f), left, car, {0.01f, 0.02f, 0.02f});
+            DriverHand hand;
+            for (int i = 0; i < 60; ++i) {
+                const Hand now = transformHand(straight.wheel, seen);
+                CHECK(hand.update(left, &now, &straight, kAll, kFrame));
+            }
+            CHECK(hand.holding());
+            Hand before = hand.shown();
+            float fastest = 0;
+            for (int i = 0; i < 30; ++i) {
+                CHECK(hand.update(left, nullptr, &straight, kAll, kFrame) && hand.parked());
+                fastest = std::max(fastest, farthestMove(before, hand.shown()));
+                before = hand.shown();
+            }
+            CHECK(fastest < 0.004f);
+            CHECK(length(hand.shown().palm - transform(straight.wheel, seen.palm)) < 0.05f);
+            const Hand atRest = transformHand(inverse(straight.wheel), hand.shown());
+            for (float steering = 0; steering < 2.5f; steering += 0.05f) {
+                const WheelHold turned = hold(steering);
+                hand.update(left, nullptr, &turned, kAll, kFrame);
+                const Hand now = transformHand(inverse(turned.wheel), hand.shown());
+                for (int f = 0; f < kFingers; ++f) CHECK(near(now.joints[f][4], atRest.joints[f][4], 1e-4f));
+                // Der Unterarm bleibt beim Fahrer, soweit das Handgelenk das zulässt.
+                CHECK(near(length(now.elbow - now.wrist), length(seen.elbow - seen.wrist), 1e-3f));
+                CHECK(dot(normalizeOr(now.elbow - now.wrist, {}), rotate(handFrame(now).q, {0, 0, 1})) > 0.35f);
+            }
+            hand.update(left, nullptr, &straight, kAll, kFrame);
+            before = hand.shown();
+            fastest = 0;
+            for (int i = 0; i < 60; ++i) {
+                const Hand now = transformHand(straight.wheel, seen);
+                hand.update(left, &now, &straight, kAll, kFrame);
+                fastest = std::max(fastest, farthestMove(before, hand.shown()));
+                before = hand.shown();
+            }
+            CHECK(fastest < 0.004f && hand.holding() && !hand.parked());
+
+            // Fern vom Lenkrad verloren: erst kurz abwarten, dann ans Lenkrad, mit den Maßen der echten Hand.
+            Hand away = test::mirrored(test::mirrored(bindHand()));
+            for (auto& finger : away.joints)
+                for (Vec3& j : finger) j = j * 1.1f;
+            away.wrist = away.wrist * 1.1f, away.palm = away.palm * 1.1f, away.elbow = away.elbow * 1.1f;
+            away = transformHand({{}, {0.35f, -0.3f, -0.3f}}, away);
+            if (left) away = test::mirrored(away);
+            DriverHand lost;
+            for (int i = 0; i < 5; ++i) lost.update(left, &away, &straight, kAll, kFrame);
+            CHECK(same(lost.shown(), away, 1e-6f));
+            for (int i = 0; i < 9; ++i) CHECK(lost.update(left, nullptr, &straight, kAll, kFrame));
+            CHECK(!lost.parked() && same(lost.shown(), away, 1e-6f));
+            before = lost.shown();
+            fastest = 0;
+            for (int i = 0; i < 60; ++i) {
+                lost.update(left, nullptr, &straight, kAll, kFrame);
+                fastest = std::max(fastest, farthestMove(before, lost.shown()));
+                before = lost.shown();
+            }
+            CHECK(lost.parked() && fastest < 0.06f);
+            const Hand home = transformHand(inverse(straight.wheel), lost.shown());
+            for (int f = 0; f < kFingers; ++f) {
+                CHECK(gap(shape, home, f) > -0.0025f && (f == 0 || gap(shape, home, f) < 0.003f));
+                for (int b = 0; b < kFingerBones; ++b)
+                    CHECK(near(length(home.joints[f][b + 1] - home.joints[f][b]), length(away.joints[f][b + 1] - away.joints[f][b]), 1e-4f));
+            }
+
+            // Schalten: Zeige- und Mittelfinger hinter die Wippe, zum Fahrer ziehen, zurück an den Griff.
+            for (const bool tracked : {false, true}) {
+                DriverHand driver;
+                const Hand now = transformHand(straight.wheel, seen);
+                const auto step = [&] { driver.update(left, tracked ? &now : nullptr, &straight, kAll, kFrame); };
+                for (int i = 0; i < 60; ++i) step();
+                const Hand rest = transformHand(inverse(straight.wheel), driver.shown());
+                before = driver.shown();
+                fastest = 0;
+                float deepest = 0, pulled = -1, tightest = 1, inside = 1, usual = 0;
+                for (int f = 1; f < kFingers; ++f) usual = std::min(usual, clearOfWheel(shape, rest, f));
+                int back = 0;
+                driver.pullPaddle();
+                for (int i = 0; i < 60; ++i) {
+                    step();
+                    const Hand h = transformHand(inverse(straight.wheel), driver.shown());
+                    fastest = std::max(fastest, farthestMove(before, driver.shown()));
+                    before = driver.shown();
+                    for (int f = 1; f < kFingers; ++f) {
+                        tightest = std::min(tightest, clearOfWheel(shape, h, f));
+                        for (int b = 0; b < kFingerBones; ++b)
+                            CHECK(near(length(h.joints[f][b + 1] - h.joints[f][b]), length(rest.joints[f][b + 1] - rest.joints[f][b]), 1e-4f));
+                    }
+                    const Vec3 tip = h.joints[2][4];  // der Mittelfinger zieht in jedem Auto
+                    if (i * kFrame > 0.05f && i * kFrame < 0.15f) {
+                        deepest = std::min(deepest, tip.z);
+                        pulled = std::max(pulled, tip.z);
+                        inside = std::min(inside, 0.118f - tip.x * side);  // hinter der Wippe, nicht daneben
+                    }
+                    if (!back && i > 5 && same(h, rest, 1e-4f)) back = i;
+                }
+                CHECK(pulled - deepest > 0.007f && deepest < shape.paddle.back - 0.005f && inside > 0.005f);
+                CHECK(tightest > std::min(usual - 0.003f, -0.0045f) && fastest < 0.05f);  // nicht durch Kranz oder Speichen
+                CHECK(back > 0 && back * kFrame < 0.45f);
+            }
+        }
+    }
+    DriverHand odd;
+    const WheelHold hold{&wheelShape(0), {}, {}, 1};
+    const Hand broken{};
+    for (int i = 0; i < 40; ++i) odd.update(false, i < 5 ? &broken : nullptr, &hold, kAll, kFrame);
+    CHECK(std::isfinite(odd.shown().palm.x) && std::isfinite(odd.shown().joints[1][4].x));
 }
 
 static void testPad() {
@@ -561,6 +742,8 @@ int main() {
     testSkin();
     testHoloWindow();
     testTelemetry();
+    testShifts();
+    testDriverHand();
     testWheel();
     testGrip();
     testPad();

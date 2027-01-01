@@ -60,7 +60,8 @@ Packet makePacket(int64_t time) {
         out.arm = {mm(h.elbow), mm(h.wrist), h.armRadius * 2000, {0, 0, 0, 1}};
     }
     p.event.timestamp = time;
-    p.event.handCount = 2;
+    // LEAP_LOST setzt die iRacing-Attrappe, sobald der Sensor keine Hände mehr sehen soll.
+    p.event.handCount = GetEnvironmentVariableA("LEAP_LOST", nullptr, 0) ? 0 : 2;
     p.event.framerate = 90;
     return p;
 }

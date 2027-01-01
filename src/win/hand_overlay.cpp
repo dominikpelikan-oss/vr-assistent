@@ -91,7 +91,7 @@ Pose HandOverlay::gamePose(XrTime displayTime, XrSpace gameSpace) {
     return length(game.p) < 0.6f ? game : Pose{};
 }
 
-std::optional<WheelView> HandOverlay::locateWheel(XrTime displayTime, const Config& config, const WheelInput& input) {
+std::optional<HandOverlay::LocatedWheel> HandOverlay::locateWheel(XrTime displayTime, const Config& config, const WheelInput& input) {
     if (input.car < 0 || input.car >= kCars) return std::nullopt;
     const WheelPlacement& placement = config.wheel.cars[input.car];
     if (!placement.enabled && !config.wheel.outline) return std::nullopt;
@@ -99,7 +99,8 @@ std::optional<WheelView> HandOverlay::locateWheel(XrTime displayTime, const Conf
         logLine("Lenkrad: %s", wheelShape(input.car).name);
         m_loggedCar = input.car;
     }
-    return WheelView{input.car, gamePose(displayTime, input.space) * wheelPose(placement, input.steering), placement.sizePercent * 0.01f, 0};
+    const Pose game = gamePose(displayTime, input.space);
+    return LocatedWheel{{input.car, game * wheelPose(placement, input.steering), placement.sizePercent * 0.01f, 0}, game * wheelPose(placement, 0)};
 }
 
 std::optional<Vec3> HandOverlay::pointingFinger(Vec3 expected) const {
@@ -107,12 +108,12 @@ std::optional<Vec3> HandOverlay::pointingFinger(Vec3 expected) const {
     float least = 1e9f;
     for (const Slot& slot : m_slots) {
         if (!slot.seen) continue;
-        const auto& finger = slot.hand.joints[1];
+        const auto& finger = slot.hand.live().joints[1];
         float bones = 1e-4f;
         for (int i = 1; i < kFingerBones; ++i) bones += length(finger[i + 1] - finger[i]);
         const float straight = length(finger[kFingerJoints - 1] - finger[1]) / bones;
         // Eine Hand am Lenkrad drückt keine Taste, und ein tippender Finger ist eher gestreckt.
-        const float cost = length(finger[kFingerJoints - 1] - expected) + (slot.grip.holding() ? 1.0f : 0.0f) + 0.3f * (1 - straight);
+        const float cost = length(finger[kFingerJoints - 1] - expected) + (slot.hand.holding() ? 1.0f : 0.0f) + 0.3f * (1 - straight);
         if (cost >= least) continue;
         least = cost;
         best = finger[kFingerJoints - 1];
@@ -154,10 +155,18 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
     const float dt = m_lastTime ? clampf(static_cast<float>(displayTime - m_lastTime) * 1e-9f, 0, 0.1f) : 0;
     m_lastTime = displayTime;
 
-    std::optional<WheelView> wheel = locateWheel(displayTime, config, input);
+    const std::optional<LocatedWheel> located = locateWheel(displayTime, config, input);
+    const WheelView* wheel = located ? &located->view : nullptr;
     const bool outline = wheel && config.wheel.outline;
+    std::optional<WheelHold> hold;
+    if (wheel && config.wheel.cars[wheel->car].enabled) hold = {&wheelShape(wheel->car), wheel->pose, located->column, wheel->scale};
+    // Ganz ohne Sensor erscheinen auch keine Hände am Lenkrad, sonst fiele nicht auf, dass er fehlt.
+    m_sensorReady |= leap.state() == LeapState::Ready;
+    const DriverHand::Options options{config.hands.enabled && config.hands.keepOnWheel && m_sensorReady, config.hands.shiftPaddles};
+    const int shift = m_shifts.update(input.car >= 0, input.gear, dt);
+    if (shift && hold) m_slots[shift > 0 ? 1 : 0].hand.pullPaddle();  // rechts hoch, links herunter
     const HandFrame frame = config.hands.enabled ? leap.sample(config.hands.predictionMs) : HandFrame{};
-    if (!frame.count && m_slots[0].alpha <= 0 && m_slots[1].alpha <= 0 && !outline) return;
+    if (!frame.count && m_slots[0].alpha <= 0 && m_slots[1].alpha <= 0 && !outline && !(hold && options.keep)) return;
 
     Vec3 eyes[2];
     Pose head;
@@ -165,16 +174,14 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
     if (config.hands.mode != HandMode::Stereo) eyes[0] = eyes[1] = lerp(eyes[0], eyes[1], 0.5f);
 
     const Pose sensor = config.mount.type == MountType::Headset ? head * sensorPose(config.mount) : sensorPose(config.mount);
-    for (int i = 0; i < frame.count; ++i) {
-        const int side = frame.hands[i].left ? 0 : 1;
+    std::optional<Hand> measured[2];
+    for (int i = 0; i < frame.count; ++i) measured[frame.hands[i].left ? 0 : 1] = transformHand(sensor, frame.hands[i]);
+    bool shown[2];
+    for (int side = 0; side < 2; ++side) {
         Slot& slot = m_slots[side];
-        slot.hand = transformHand(sensor, frame.hands[i]);
-        if (wheel && config.wheel.cars[wheel->car].enabled) {
-            slot.hand = slot.grip.apply(slot.hand, wheelShape(wheel->car), wheel->pose, wheel->scale, dt);
-        } else {
-            slot.grip.reset();
-        }
-        slot.seen = true;
+        slot.seen = measured[side].has_value();
+        shown[side] = slot.hand.update(side == 0, slot.seen ? &*measured[side] : nullptr, hold ? &*hold : nullptr, options, dt);
+        m_visibleHands += slot.seen;
     }
 
     const size_t before = layers.size();
@@ -193,15 +200,15 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
     }
     for (int side = 0; side < 2 && ok; ++side) {
         Slot& slot = m_slots[side];
-        slot.alpha = clampf(slot.alpha + (slot.seen ? dt / 0.10f : -dt / 0.20f), 0, 1);
+        slot.alpha = clampf(slot.alpha + (shown[side] ? dt / 0.10f : -dt / 0.20f), 0, 1);
         if (slot.alpha <= 0) {
             slot.window.halfSize = 0;
-            slot.grip.reset();
+            if (!shown[side]) slot.hand.reset();
             continue;
         }
-        ++m_visibleHands;
-        slot.window.update(slot.hand, eyes);
-        ok = submit(context, {&slot.hand, 1}, slot.window, slot.images, eyes, config.hands, slot.alpha, wheel ? &*wheel : nullptr, layers);
+        const Hand& hand = slot.hand.shown();
+        slot.window.update(hand, eyes);
+        ok = submit(context, {&hand, 1}, slot.window, slot.images, eyes, config.hands, slot.alpha, wheel, layers);
     }
     if (!ok) {
         logLine("Hände: Darstellung abgebrochen, bleibt für diese Sitzung aus");

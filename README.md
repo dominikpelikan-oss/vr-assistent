@@ -4,6 +4,7 @@ Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine H�
 
 - **Hauptmenü:** Sobald iRacing offen ist, erscheint sein Fenster als Leinwand in der Brille. Bedient wird es mit der normalen Maus, der Mauszeiger ist im Bild zu sehen.
 - **Rennen:** Startet die Simulation, gibt das Programm die Brille frei. iRacing lädt dann eine kleine OpenXR-Layer, die den Sensor selbst ausliest und die Hände zeichnet. Garage, Optionen und Replay zeigt iRacing ohnehin selbst in der Brille.
+- **Am Lenkrad:** Im BMW M4 GT3 und im Dallara P217 greifen die Hände das Lenkrad und ziehen beim Schalten die Wippen, auch wenn der Sensor sie gerade nicht sieht.
 - **Buttonbox:** Auf Wunsch erscheint dein externes Nummernpad im Cockpit. Funktionen lassen sich per Maus tauschen, neue kommen aus einer Liste oder von dir.
 - **Danach:** Nach dem Rennen kommt das Hauptmenü von allein zurück in die Brille. Dafür bleibt das Programm im Infobereich, greift im Rennen aber weder auf Brille noch Sensor zu.
 
@@ -53,9 +54,23 @@ Wo das Lenkrad in deinem Blickfeld steht, verrät iRacing nicht. Das stellst du 
 Alle Werte stehen auch im Reiter **Lenkrad**, samt Vorschau. Gut zu wissen:
 
 - Dein echtes Lenkrad sollte höchstens etwa 9 cm neben dem virtuellen liegen, sonst greift die Hand nicht zu. Passt der Abstand nicht, in iRacing die Sitzposition verschieben.
-- Offene Hände und gestreckte Finger, etwa an der Schaltwippe, bleiben so, wie der Sensor sie misst.
+- Offene Hände und gestreckte Finger bleiben so, wie der Sensor sie misst.
 - Das BMW-Lenkrad ist nach einem Foto vermessen, das des P217 nach Bildern aus dem iRacing-Handbuch geschätzt. Kleine Abweichungen gleicht „Größe“ aus.
-- In allen anderen Autos erscheinen die Hände wie gemessen und liegen vor dem Lenkrad.
+- In allen anderen Autos erscheinen die Hände wie gemessen und liegen vor dem Lenkrad. Verliert der Sensor sie dort, blenden sie aus.
+
+### Wenn der Sensor eine Hand verliert
+
+- War sie am Lenkrad, hält sie dort weiter fest und lenkt mit.
+- War sie woanders, etwa an der Buttonbox, wartet sie kurz und geht dann ans Lenkrad zurück.
+- Sieht der Sensor sie wieder, gleitet sie an die gemessene Stelle.
+
+Abschalten lässt sich das im Reiter **Lenkrad**, dann blendet die Hand aus. Ist gar kein Sensor da, erscheinen auch keine Hände.
+
+### Schalten
+
+Beim Hochschalten ziehen Zeige- und Mittelfinger der rechten Hand die Wippe, beim Herunterschalten die der linken. Greift die Hand weit oben, sind es die beiden Finger darunter. Das geschieht auch, wenn der Sensor Finger oder Arm gerade nicht sieht, aber nur, solange die Hand am Lenkrad ist. Auslöser ist der Gangwechsel in der iRacing-Telemetrie, die Bewegung kommt deshalb einen Moment nach deinem echten Zug.
+
+Mit **Herunterschalten** und **Hochschalten** unter der Vorschau im Reiter **Lenkrad** siehst du die Bewegung ohne iRacing. Beim P217 ist die Lage der Wippen geschätzt.
 
 ## Nummernpad als Buttonbox
 
@@ -119,6 +134,7 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 | Hände sind seitenverkehrt oder stehen auf dem Kopf | unter „Sensor“ „um 180° gedreht montiert“ umschalten |
 | Hände liegen immer vor dem Lenkrad | Lenkrad ausrichten (siehe oben); in anderen Autos normal, „Deckkraft“ senken hilft |
 | Hand greift neben das Lenkrad oder Teile der Hand fehlen | Lenkrad neu ausrichten, danach die Sicht immer gleich zentrieren |
+| Hände bewegen sich am Lenkrad nicht mehr | Der Sensor sieht sie nicht. Im Programm steht unter „Hände in iRacing“, wie viele er gerade erkennt. |
 | Getauschte oder neue Funktionen wirken nicht | Läuft der VR-Assistent? iRacing und er müssen mit denselben Rechten laufen, also beide nicht „als Administrator“. |
 | Buttonbox ist nicht zu sehen | im Reiter „Buttonbox“ einschalten, dann rechts unten neben dem Lenkrad suchen oder neu ausrichten |
 | Zwei Paar Hände am Lenkrad | in iRacing unter Options → Graphics die Arme des Fahrers abschalten |
@@ -143,7 +159,7 @@ ctest --test-dir build -C Release
 
 | Ordner | Inhalt |
 |---|---|
-| `src/core` | Mathematik, Handmodell, Lenkräder und Greifen, Nummernpad, Telemetrie, Sensorlage, Einstellungen (plattformunabhängig, unter Linux testbar) |
+| `src/core` | Mathematik, Handmodell, Lenkräder, Greifen und Schalten, Nummernpad, Telemetrie, Sensorlage, Einstellungen (plattformunabhängig, unter Linux testbar) |
 | `src/win` | Ultraleap-Anbindung, Direct3D-Renderer, OpenXR-Bausteine, genutzt von Programm und Layer |
 | `src/layer` | OpenXR-Layer für iRacing |
 | `src/app` | Programm: Menü-Sitzung, Fensteraufnahme, Oberfläche |

@@ -37,6 +37,8 @@ void visit(Config& c, Visitor&& v) {
     v("sensor_flipped", c.mount.flipped);
 
     v("hands_enabled", c.hands.enabled);
+    v("hands_keep_on_wheel", c.hands.keepOnWheel);
+    v("hands_shift_paddles", c.hands.shiftPaddles);
     choice("hands_mode", c.hands.mode);
     v("hands_resolution", c.hands.resolution, 256, 2048);
     v("hands_opacity", c.hands.opacity, 0.1f, 1.f);

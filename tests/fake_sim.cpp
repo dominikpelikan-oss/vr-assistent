@@ -74,14 +74,19 @@ int main(int argc, char** argv) {
     const int loadingFrames = 30, loadingPause = loading ? std::atoi(loading) / loadingFrames : 0;
 
     // Telemetrie wie iRacing: Auto aus SIM_CAR, Lenkrad etwas nach links gedreht.
-    if (const char* car = std::getenv("SIM_CAR")) {
-        const std::vector<uint8_t> data = test::telemetry(car, 0.2f, true, 0x10, 40);  // Tanken ist angewählt
+    const auto drive = [](int gear) { return test::telemetry(std::getenv("SIM_CAR"), 0.2f, true, 0x10, 40, gear); };  // Tanken ist angewählt
+    void* telemetry = nullptr;
+    if (std::getenv("SIM_CAR")) {
+        const std::vector<uint8_t> data = drive(1);
         const HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
                                                   static_cast<DWORD>(data.size()), kTelemetryMapping);
-        void* view = mapping ? MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 0) : nullptr;
-        EXPECT(view, "Telemetrie");
-        if (view) std::memcpy(view, data.data(), data.size());
+        telemetry = mapping ? MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 0) : nullptr;
+        EXPECT(telemetry, "Telemetrie");
+        if (telemetry) std::memcpy(telemetry, data.data(), data.size());
     }
+    // SIM_LOSE: ab diesem Bild sieht der Sensor keine Hände mehr. SIM_SHIFT: ab hier mit jedem Bild hochschalten.
+    const auto frameFrom = [](const char* name) { return std::getenv(name) ? std::atoi(std::getenv(name)) : 1 << 30; };
+    const int lose = frameFrom("SIM_LOSE"), shift = frameFrom("SIM_SHIFT");
 
     // SIM_KEYS: Fenster im Vordergrund; ab Bild 60 diese Tasten nacheinander je 8 Bilder lang drücken.
     std::vector<std::string> keys;
@@ -196,6 +201,11 @@ int main(int argc, char** argv) {
                 }
                 if (submitted % 16 == 60 % 16) press(keys[turn].c_str(), true);
                 if (submitted % 16 == (60 + 8) % 16) press(keys[turn].c_str(), false);
+            }
+            if (submitted == lose) SetEnvironmentVariableA("LEAP_LOST", "1");
+            if (submitted >= shift && telemetry) {
+                const std::vector<uint8_t> data = drive(2 + submitted - shift);
+                std::memcpy(telemetry, data.data(), data.size());
             }
             if (window && submitted == 40) {
                 // Ein Programm darf nur nach vorne, wenn es zuletzt eine Eingabe hatte.

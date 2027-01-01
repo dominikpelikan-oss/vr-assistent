@@ -14,7 +14,7 @@
 #include "app/pad_keys.h"
 #include "app/resource.h"
 #include "app/system.h"
-#include "core/grip.h"
+#include "core/driver_hand.h"
 #include "win/hand_renderer.h"
 #include "win/pad_image.h"
 #include "win/pad_input.h"
@@ -132,7 +132,7 @@ private:
     ComPtr<ID3D11Texture2D> m_preview;
     ComPtr<ID3D11ShaderResourceView> m_previewView;
     int m_previewHands = 0;
-    WheelGrip m_previewGrip[2];
+    DriverHand m_previewHand[2];
     int m_wheelCar = 0;        // im Reiter "Lenkrad" gewähltes Auto
     bool m_nudgeKeys = false;  // Tasten zum Ausrichten sind belegt
 
@@ -399,7 +399,7 @@ void App::drawStatus() {
     } else if (m_iracing.simulation && m_layerStatus) {
         switch (static_cast<LayerState>(m_layerStatus->state)) {
             case LayerState::Running:
-                statusLine("Hände in iRacing", kGood, "aktiv, sichtbare Hände: " + std::to_string(m_layerStatus->visibleHands));
+                statusLine("Hände in iRacing", kGood, "aktiv, vom Sensor erkannte Hände: " + std::to_string(m_layerStatus->visibleHands));
                 break;
             case LayerState::UnsupportedGraphics:
                 statusLine("Hände in iRacing", kBad, "iRacing benutzt nicht Direct3D 11, das wird nicht unterstützt");
@@ -451,6 +451,13 @@ void App::drawPreview(bool withWheel) {
     const float side = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 20);
     ImGui::Image(reinterpret_cast<ImTextureID>(m_previewView.Get()), {side, side});
     if (!m_previewHands) ImGui::TextDisabled("Keine Hände im Sichtfeld des Sensors.");
+    if (withWheel && m_config.hands.shiftPaddles && m_config.wheel.cars[m_wheelCar].enabled) {
+        for (const int side : {0, 1}) {
+            if (side) ImGui::SameLine();
+            if (ImGui::Button(side ? "Hochschalten" : "Herunterschalten")) m_previewHand[side].pullPaddle();
+            ImGui::SetItemTooltip("Zeigt die Bewegung in der Vorschau.");
+        }
+    }
 }
 
 void App::drawHandsTab() {
@@ -560,6 +567,9 @@ void App::drawWheelTab() {
     ImGui::BeginDisabled(drivenCar() < 0);
     if (ImGui::Checkbox("Umriss in der Brille zeigen", &outline)) setOutline(outline);
     ImGui::EndDisabled();
+    c |= ImGui::Checkbox("Sieht der Sensor eine Hand nicht, hält sie das Lenkrad fest", &m_config.hands.keepOnWheel);
+    c |= ImGui::Checkbox("Beim Schalten die Schaltwippen ziehen", &m_config.hands.shiftPaddles);
+    ImGui::SetItemTooltip("Rechts hoch, links herunter, auch wenn der Sensor die Finger gerade nicht sieht.");
     ImGui::SeparatorText("Lage im Spiel, vom zentrierten Kopf aus");
     c |= ImGui::SliderFloat("nach rechts", &w.xMm, -400.0f, 400.0f, "%.0f mm");
     c |= ImGui::SliderFloat("nach oben", &w.yMm, -700.0f, 200.0f, "%.0f mm");
@@ -934,16 +944,21 @@ void App::renderPreview(bool withWheel) {
         view.pose.p = wheel.pose.p;
         view.halfSize = 0.25f;
     }
-    for (Hand& hand : frame.hands) {
-        hand = transformHand(sensor, hand);
-        WheelGrip& grip = m_previewGrip[hand.left ? 0 : 1];
-        if (withWheel && placement.enabled) {
-            hand = grip.apply(hand, wheelShape(wheel.car), wheel.pose, wheel.scale, ImGui::GetIO().DeltaTime);
-        } else {
-            grip.reset();
+    const Hand* measured[2] = {};
+    for (int i = 0; i < frame.count; ++i) {
+        frame.hands[i] = transformHand(sensor, frame.hands[i]);
+        measured[frame.hands[i].left ? 0 : 1] = &frame.hands[i];
+    }
+    const WheelHold hold{&wheelShape(wheel.car), wheel.pose, wheel.pose, wheel.scale};
+    Hand hands[2];
+    size_t count = 0;
+    for (int side = 0; side < 2; ++side) {
+        if (m_previewHand[side].update(side == 0, measured[side], withWheel && placement.enabled ? &hold : nullptr,
+                                       {m_config.hands.keepOnWheel, m_config.hands.shiftPaddles}, ImGui::GetIO().DeltaTime)) {
+            hands[count++] = m_previewHand[side].shown();
         }
     }
-    m_previewRenderer.render(m_context.Get(), {frame.hands, static_cast<size_t>(frame.count)}, view, {0, 0, 0},
+    m_previewRenderer.render(m_context.Get(), {hands, count}, view, {0, 0, 0},
                              m_config.hands, 1.0f, m_preview.Get(), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, kPreviewSize,
                              withWheel ? &wheel : nullptr);
 }

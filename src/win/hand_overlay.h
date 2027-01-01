@@ -4,7 +4,7 @@
 #include <optional>
 #include <vector>
 
-#include "core/grip.h"
+#include "core/driver_hand.h"
 #include "core/hand_mesh.h"
 #include "core/holo_window.h"
 #include "win/hand_renderer.h"
@@ -15,8 +15,9 @@ namespace vra {
 
 // Was die Layer über das Lenkrad im Spiel weiß.
 struct WheelInput {
-    int car = -1;  // -1: kein bekanntes Lenkrad, Hände erscheinen wie gemessen
+    int car = -1;  // -1: kein bekanntes Lenkrad oder nicht im Auto, Hände erscheinen wie gemessen
     float steering = 0;
+    int gear = 0;
     XrSpace space = XR_NULL_HANDLE;  // Bezugsraum, in dem das Spiel sein Bild abgibt
 };
 
@@ -43,19 +44,22 @@ public:
     std::optional<Vec3> pointingFinger(Vec3 expected) const;
 
     bool failed() const { return m_failed; }
-    int visibleHands() const { return m_visibleHands; }
+    int visibleHands() const { return m_visibleHands; }  // nur die, die der Sensor gerade sieht
 
 private:
     struct Slot {
-        Hand hand;             // zuletzt gesehene Hand im Raum
+        DriverHand hand;
         bool seen = false;     // im letzten Bild gemessen
         float alpha = 0;       // weiches Ein- und Ausblenden
-        WheelGrip grip;
         HoloWindow window;
         Swapchain images[2];   // je Auge
     };
 
-    std::optional<WheelView> locateWheel(XrTime displayTime, const Config& config, const WheelInput& input);
+    struct LocatedWheel {
+        WheelView view;
+        Pose column;  // ohne Lenkeinschlag
+    };
+    std::optional<LocatedWheel> locateWheel(XrTime displayTime, const Config& config, const WheelInput& input);
     // Zeichnet ein Fenster je Auge und hängt es als Ebene an.
     bool submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Swapchain (&images)[2],
                 const Vec3 (&eyes)[2], const HandConfig& style, float alpha, const WheelView* wheel,
@@ -69,6 +73,8 @@ private:
     XrSpace m_local = XR_NULL_HANDLE, m_view = XR_NULL_HANDLE;
     HandRenderer m_renderer;
     Slot m_slots[2];  // links, rechts
+    ShiftWatch m_shifts;
+    bool m_sensorReady = false;  // Der Sensor lief in dieser Sitzung schon.
     Swapchain m_outline[2];  // Umriss des Lenkrads beim Ausrichten
     int m_loggedCar = -1;
     bool m_loggedSpace = false;

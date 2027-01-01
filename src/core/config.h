@@ -26,6 +26,8 @@ struct HandConfig {
     float opacity = 1.0f;
     float brightness = 1.0f;
     float color[3] = {0.05f, 0.45f, 0.95f};  // Akzentfarbe der Handschuhe (sRGB)
+    bool keepOnWheel = true;   // verliert der Sensor eine Hand, hält sie das Lenkrad
+    bool shiftPaddles = true;  // beim Schalten die Wippe ziehen
     float predictionMs = 10;
 };
 

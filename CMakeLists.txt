@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(VrAssistent VERSION 0.5.0 LANGUAGES C CXX)
+project(VrAssistent VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,6 +22,7 @@ set(VRA_TEST_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/tests>")
 # --- Plattformunabhängiger Kern ---------------------------------------------------------------
 add_library(core STATIC
     src/core/config.cpp
+    src/core/driver_hand.cpp
     src/core/grip.cpp
     src/core/hand.cpp
     src/core/hand_mesh.cpp

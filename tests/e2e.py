@@ -104,6 +104,30 @@ def green_share(path):
     return pixel_share(path, lambda r, g, b: g > 60 and g > 1.3 * r and g > 1.3 * b)
 
 
+def hand_share(path):
+    """Anteil der Pixel, die nicht das leere Cockpit der Attrappe zeigen."""
+    pixels = path.read_bytes()[54:] if path.exists() else b""
+    empty = pixels[:3]
+    return pixel_share(path, lambda r, g, b: abs(r - empty[2]) + abs(g - empty[1]) + abs(b - empty[0]) > 24)
+
+
+def difference(first, second, side):
+    """Anteil der Pixel auf der linken (0) oder rechten (1) Seite, in denen sich zwei Bilder des linken Auges unterscheiden."""
+    if not first.exists() or not second.exists():
+        return 1
+    a, b = first.read_bytes(), second.read_bytes()
+    width = int.from_bytes(a[18:22], "little")  # beide Augen nebeneinander
+    row, part = (width * 3 + 3) & ~3, width // 4
+    lines = (len(a) - 54) // row
+    changed = 0
+    for y in range(lines):
+        at = 54 + y * row + side * part * 3
+        x, z = a[at:at + part * 3], b[at:at + part * 3]
+        if x != z:
+            changed += sum(1 for i in range(0, part * 3, 3) if sum(abs(p - q) for p, q in zip(x[i:i + 3], z[i:i + 3])) > 24)
+    return changed / (part * lines)
+
+
 print("Vorbereitung")
 for pattern in ("*_laufzeit.log", "*_[0-9]*.bmp"):  # Ergebnisse früherer Läufe zählen nicht
     for old in out.glob(pattern):
@@ -131,6 +155,19 @@ check(hands > 30, f"Hände in {hands} von {frames} Bildern")
 check(bad == 0, f"{bad} Regelverstöße gegen OpenXR")
 check("Lenkrad: BMW M4 GT3" in read(app_data / "layer.log"), "Auto wird an der Telemetrie erkannt")
 check(green_share(out / "rennen_80.bmp") < 0.0001, "Das Lenkrad selbst bleibt unsichtbar")
+
+print("Sensor verliert die Hände, dann wird geschaltet")
+# Ab Bild 45 sieht der Sensor nichts mehr, ab Bild 80 geht es mit jedem Bild einen Gang hoch.
+code, text, frames, hands, bad = simulate("verloren", frames=110, shots="40,74,78,98", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3",
+                                          SIM_LOSE="45", SIM_SHIFT="80", MOCK_STILL="1")
+seen, parked, later, shifted = (out / f"verloren_{n}.bmp" for n in (40, 74, 78, 98))
+before, after = hand_share(seen), hand_share(parked)
+check(after > 0.5 * before > 0.005, f"Hände bleiben zu sehen ({before:.1%} des Bildes gemessen, {after:.1%} ohne Sensor)")
+still = [difference(parked, later, side) for side in (0, 1)]
+check(max(still) < 0.0001, f"und halten still (links {still[0]:.3%}, rechts {still[1]:.3%} verändert)")
+moved = [difference(later, shifted, side) for side in (0, 1)]
+check(moved[0] < 0.0001 and moved[1] > 0.001, f"Hochschalten bewegt nur die rechte Hand (links {moved[0]:.3%}, rechts {moved[1]:.3%} verändert)")
+check(code == 0 and bad == 0, "auch damit keine Fehler")
 
 print("Lenkrad ausrichten")
 (app_data / "config.ini").write_text(config + "wheel_outline = 1\n")

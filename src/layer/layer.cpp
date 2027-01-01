@@ -157,7 +157,7 @@ private:
             logLine("Hände bereit (View-Konfiguration %d)", m_viewType);
         }
         const CarState car = m_telemetry.read();
-        WheelInput wheel{car.driving ? car.car : -1, car.steering};
+        WheelInput wheel{car.driving ? car.car : -1, car.steering, car.gear};
         for (uint32_t i = 0; i < info.layerCount && wheel.space == XR_NULL_HANDLE; ++i) {
             if (info.layers[i] && info.layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) wheel.space = info.layers[i]->space;
         }

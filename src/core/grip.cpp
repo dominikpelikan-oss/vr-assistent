@@ -23,37 +23,24 @@ float curl(const Hand& h, int f) {
     return angleBetween(h.joints[f][1] - h.joints[f][0], h.joints[f][4] - h.joints[f][3]);
 }
 
-// Handfestes Bezugssystem: Ursprung zwischen den Knöcheln, x = quer zur Hand, y = aus dem
-// Handrücken heraus, -z = zu den Fingern.
-Pose handFrame(const Hand& h) {
-    Vec3 knuckles;
-    for (int f = 1; f < kFingers; ++f) knuckles = knuckles + h.joints[f][1] * 0.25f;
-    Vec3 x = normalizeOr(h.joints[4][1] - h.joints[1][1], {1, 0, 0});
-    if (h.left) x = -x;
-    const Vec3 up = -h.palmNormal;
-    const Vec3 y = normalizeOr(up - x * dot(up, x), {0, 1, 0});
-    return {fromAxes(x, y, cross(x, y)), knuckles};
-}
-
 // Stelle des Griffs, die am besten zur Hand passt: nah, aber ohne sie stark zu verdrehen.
 WheelContact bestGrip(const WheelShape& shape, float scale, const auto& fist, Vec3 across) {
-    constexpr float kTwist = 0.06f;  // ein Radiant Verdrehung zählt so viel wie diese Strecke
+    // Ein Radiant Verdrehung zählt so viel wie diese Strecke, wenig Verdrehung fast nichts: Sonst sucht
+    // sich die Hand am gebogenen Kranz die passende Richtung und springt, statt zu gleiten.
+    constexpr float kTwist = 0.06f;
     WheelContact best;
     float least = 1e9f;
-    for (const WheelTube& tube : shape.tubes) {
-        if (!tube.grip) continue;
+    forEachGrip(shape, scale, [&](const WheelTube& tube, size_t i, Vec3 a, Vec3 b, float from, float to) {
         const float radius = tube.radius * scale;
         const Vec3 p = fist(radius);
-        for (size_t i = 1; i < tube.path.size(); ++i) {
-            const Vec3 a = tube.path[i - 1] * scale, ab = tube.path[i] * scale - a;
-            const Vec3 point = a + ab * clampf(dot(p - a, ab) / dot(ab, ab), 0, 1);
-            const float distance = length(p - point), angle = angleBetween(across, ab);
-            const float cost = distance + kTwist * std::min(angle, kPi - angle);
-            if (cost >= least) continue;
-            least = cost;
-            best = {point, ab, radius, distance};
-        }
-    }
+        const float t = clampf(dot(p - a, b - a) / dot(b - a, b - a), from, to);
+        const Vec3 point = lerp(a, b, t), along = tubeDirection(tube, i, t);
+        const float distance = length(p - point), angle = angleBetween(across, along), twist = std::min(angle, kPi - angle);
+        const float cost = distance + kTwist * twist * twist;
+        if (cost >= least) return;
+        least = cost;
+        best = {point, along, radius, distance};
+    });
     return best;
 }
 
@@ -156,6 +143,16 @@ void wrapFinger(const WheelShape& shape, float scale, const Hand& hand, int f, V
 
 }  // namespace
 
+Pose handFrame(const Hand& h) {
+    Vec3 knuckles;
+    for (int f = 1; f < kFingers; ++f) knuckles = knuckles + h.joints[f][1] * 0.25f;
+    Vec3 x = normalizeOr(h.joints[4][1] - h.joints[1][1], {1, 0, 0});
+    if (h.left) x = -x;
+    const Vec3 up = -h.palmNormal;
+    const Vec3 y = normalizeOr(up - x * dot(up, x), {0, 1, 0});
+    return {fromAxes(x, y, cross(x, y)), knuckles};
+}
+
 Hand WheelGrip::apply(const Hand& measured, const WheelShape& shape, const Pose& wheel, float scale, float dt) {
     const Hand local = transformHand(inverse(wheel), measured);
     const Pose now = handFrame(local);
@@ -170,6 +167,7 @@ Hand WheelGrip::apply(const Hand& measured, const WheelShape& shape, const Pose&
     const float bend = (curl(local, 2) + curl(local, 3) + curl(local, 4)) / 3;
 
     const bool before = m_holding;
+    m_near = grip.distance < kReach && tilt < kMaxTilt;
     m_holding = m_holding ? bend > kOpen && grip.distance < kLetGo && tilt < kMaxTilt + 0.15f
                           : bend > kFist && grip.distance < kReach && tilt < kMaxTilt;
     if (m_holding) {

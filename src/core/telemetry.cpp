@@ -17,7 +17,7 @@ enum Header : size_t {
     kBufferLength = 36, kBuffers = 48, kBufferSize = 16
 };
 enum Variable : size_t { kType = 0, kOffset = 4, kName = 16, kNameLength = 32, kVariableSize = 144 };
-constexpr int32_t kTypeBool = 1, kTypeBits = 3, kTypeFloat = 4, kMaxBuffers = 4;
+constexpr int32_t kTypeBool = 1, kTypeInt = 2, kTypeBits = 3, kTypeFloat = 4, kMaxBuffers = 4;
 
 // Der Speicher gehört dem Spiel: Jede Angabe darin wird vor Gebrauch gegen seine Größe geprüft.
 template <class T>
@@ -89,6 +89,7 @@ TelemetryLayout readTelemetryLayout(std::span<const uint8_t> memory) {
         const int32_t type = number(memory, at + kType), offset = number(memory, at + kOffset);
         if (type == kTypeFloat && !std::strcmp(name, "SteeringWheelAngle")) layout.steering = offset;
         if (type == kTypeBool && !std::strcmp(name, "IsOnTrack")) layout.onTrack = offset;
+        if (type == kTypeInt && !std::strcmp(name, "Gear")) layout.gear = offset;
         if (type == kTypeBits && !std::strcmp(name, "PitSvFlags")) layout.pitServices = offset;
         if (type == kTypeFloat && !std::strcmp(name, "PitSvFuel")) layout.pitFuel = offset;
     }
@@ -105,6 +106,7 @@ CarState readCarState(std::span<const uint8_t> memory, const TelemetryLayout& la
     state.car = layout.car;
     state.driving = onTrack != 0;
     state.steering = std::isfinite(steering) ? clampf(steering, -30, 30) : 0;
+    if (layout.gear >= 0) state.gear = number(memory, base + layout.gear);
     return state;
 }
 

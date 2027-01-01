@@ -6,6 +6,7 @@
 //   MOCK_OUT     Ordner für Protokoll und Bilder
 //   MOCK_SHOTS   Bildnummern, z. B. "40,80"
 //   MOCK_NAME    Vorsilbe der Dateinamen
+//   MOCK_STILL   "1": Kopf stillhalten, damit sich Bilder vergleichen lassen
 //   MOCK_REJECT  "1": Bilder mit Quad-Ebenen ablehnen (Fehlerfall der Layer)
 #include "win/common.h"
 
@@ -47,7 +48,7 @@ std::recursive_mutex g_mutex;
 FILE* g_log = nullptr;
 std::string g_out, g_name;
 std::set<int> g_shots;
-bool g_reject = false;
+bool g_reject = false, g_still = false;
 
 bool g_session = false, g_running = false;
 ComPtr<ID3D11Device> g_device;
@@ -97,7 +98,7 @@ Pose pose(const XrPosef& p) {
 
 // Kopf schwankt leicht und blickt etwas nach unten, wie beim Fahren.
 Pose headAt(XrTime time) {
-    const double t = static_cast<double>(time) * 1e-9;
+    const double t = g_still ? 0 : static_cast<double>(time) * 1e-9;
     return {axisAngle({0, 1, 0}, 0.12f * static_cast<float>(std::sin(t * 1.3))) * axisAngle({1, 0, 0}, -0.22f),
             {0.02f * static_cast<float>(std::sin(t * 0.9)), 0.01f * static_cast<float>(std::sin(t * 1.7)), 0.0f}};
 }
@@ -254,6 +255,7 @@ XrResult XRAPI_CALL mockCreateInstance(const XrInstanceCreateInfo* info, XrInsta
     g_out = env("MOCK_OUT");
     g_name = env("MOCK_NAME").empty() ? "bild" : env("MOCK_NAME");
     g_reject = env("MOCK_REJECT") == "1";
+    g_still = env("MOCK_STILL") == "1";
     g_shots.clear();
     const std::string shots = env("MOCK_SHOTS");
     for (size_t p = 0; p < shots.size(); p = shots.find(',', p) == std::string::npos ? shots.size() : shots.find(',', p) + 1) {
