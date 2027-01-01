@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "core/telemetry.h"
+#include "test_hands.h"
 #include "win/xr_api.h"
 
 using namespace vra;
@@ -39,6 +41,16 @@ int main(int argc, char** argv) {
     // Wie iRacing beim Laden: Die ersten Bilder kommen langsam.
     const char* loading = std::getenv("SIM_LOADING_MS");
     const int loadingFrames = 30, loadingPause = loading ? std::atoi(loading) / loadingFrames : 0;
+
+    // Telemetrie wie iRacing: Auto aus SIM_CAR, Lenkrad etwas nach links gedreht.
+    if (const char* car = std::getenv("SIM_CAR")) {
+        const std::vector<uint8_t> data = test::telemetry(car, 0.2f, true);
+        const HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                                  static_cast<DWORD>(data.size()), kTelemetryMapping);
+        void* view = mapping ? MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 0) : nullptr;
+        EXPECT(view, "Telemetrie");
+        if (view) std::memcpy(view, data.data(), data.size());
+    }
 
     const char* extensions[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
     XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};

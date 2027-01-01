@@ -339,7 +339,14 @@ float4 psMain(VsOut i) : SV_Target {
     lit += shine * (glossy(n, v, key, rough) * 2.2 + glossy(n, v, fill, rough) * 0.5) * occlusion;
     lit += shine * (1 - rough) * (0.02 + 0.25 * pow(1 - saturate(dot(n, v)), 5)) * ambient * 0.5;  // Spiegelung der Umgebung
 
-    float a = saturate(1 - smoothstep(CUFF_END + 3, CUFF_END + 24, z)) * opacity;
+    // Der Ärmel löst sich in einem feinen Punktmuster auf. So verdeckt er auch dann nichts, wenn man
+    // am Arm entlangschaut. Blickt man direkt hinein, bleibt er zu.
+    float along = dot(v, normalize(i.axisZ));
+    float visible = max(1 - smoothstep(SLEEVE_FADE, SLEEVE_END - 4, z), smoothstep(0.80, 0.95, along) * step(CUFF_END, z));
+    uint2 pixel = uint2(i.clip.xy) & 3;
+    uint mixed = pixel.x ^ pixel.y;
+    uint order = ((mixed & 1) << 3) | ((pixel.y & 1) << 2) | (mixed & 2) | ((pixel.y & 2) >> 1);  // Bayer 4x4
+    float a = floor(visible * SAMPLES + (order + 0.5) / 16) / SAMPLES;  // wird zur Zahl der belegten Abtastpunkte
     return float4(saturate(lit * brightness) * a, a);
 }
 )";

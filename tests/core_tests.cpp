@@ -4,9 +4,13 @@
 #include <string>
 
 #include "core/config.h"
+#include "core/grip.h"
 #include "core/hand.h"
 #include "core/hand_mesh.h"
 #include "core/holo_window.h"
+#include "core/telemetry.h"
+#include "core/wheel.h"
+#include "test_hands.h"
 
 using namespace vra;
 
@@ -204,6 +208,145 @@ static void testHoloWindow() {
     CHECK(!w.projection(w.pose.p - n * 0.2f, m));  // Auge hinter dem Fenster
 }
 
+static void testTelemetry() {
+    const auto memory = test::telemetry("bmwm4gt3", -0.75f, true);
+    const TelemetryLayout layout = readTelemetryLayout(memory);
+    CHECK(layout.car == 0);
+    const CarState state = readCarState(memory, layout);
+    CHECK(state.car == 0 && state.driving && near(state.steering, -0.75f));
+    CHECK(readTelemetryLayout(test::telemetry("dallarap217", 0, true)).car == 1);
+    CHECK(readTelemetryLayout(test::telemetry("porsche992rgt3", 0, true)).car == -1);
+    const auto garage = test::telemetry("bmwm4gt3", 0, false);
+    CHECK(!readCarState(garage, readTelemetryLayout(garage)).driving);
+
+    // Abgeschnittener oder unsinniger Speicher darf nie über das Ende hinaus gelesen werden.
+    for (size_t size = 0; size < memory.size(); size += 7) {
+        const std::vector<uint8_t> cut(memory.begin(), memory.begin() + static_cast<long>(size));
+        readCarState(cut, readTelemetryLayout(cut));
+        readCarState(cut, layout);
+    }
+    for (size_t at = 0; at < 80; ++at) {
+        for (const uint8_t value : {uint8_t{0x7F}, uint8_t{0x80}, uint8_t{0xFF}}) {
+            auto broken = memory;
+            broken[at] = value;
+            readCarState(broken, readTelemetryLayout(broken));
+        }
+    }
+}
+
+static void testWheel() {
+    WheelPlacement w;
+    w.xMm = 10;
+    w.yMm = -250;
+    w.zMm = -500;
+    w.tiltDeg = 0;
+    // Nach links eingeschlagen: Die rechte Seite wandert nach oben.
+    CHECK(near(transform(wheelPose(w, kPi / 2), {0.1f, 0, 0}), {0.01f, -0.15f, -0.5f}));
+    // Neigung: Die Oberkante entfernt sich vom Fahrer.
+    w.tiltDeg = 30;
+    CHECK(transform(wheelPose(w, 0), {0, 0.1f, 0}).z < -0.5f - 0.04f);
+
+    for (int car = 0; car < kCars; ++car) {
+        const WheelShape& shape = wheelShape(car);
+        CHECK(carFromPath(shape.carPath) == car);
+        const WheelMesh mesh = buildWheelMesh(shape);
+        float width = 0;
+        for (const WheelVertex& v : mesh.vertices) {
+            CHECK(near(length(v.normal), 1, 1e-3f));
+            width = std::max(width, std::fabs(v.position.x) * 2);
+        }
+        for (const uint32_t i : mesh.indices) CHECK(i < mesh.vertices.size());
+        CHECK(width > 0.27f && width < 0.32f);
+        int inverted = 0;
+        for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+            const WheelVertex &a = mesh.vertices[mesh.indices[i]], &b = mesh.vertices[mesh.indices[i + 1]],
+                              &c = mesh.vertices[mesh.indices[i + 2]];
+            const Vec3 n = cross(b.position - a.position, c.position - a.position);
+            if (length(n) > 1e-9f && dot(n, a.normal + b.normal + c.normal) < 0) ++inverted;
+        }
+        CHECK(inverted == 0);
+    }
+}
+
+// Kleinster Abstand zwischen Handschuh und Griff entlang eines Fingers.
+static float gap(const WheelShape& shape, const Hand& h, int f) {
+    float least = 1e9f;
+    for (int b = 1; b < kFingerBones; ++b) {
+        for (float t = 0.1f; t <= 1.01f; t += 0.1f) {
+            const Vec3 p = lerp(h.joints[f][b], h.joints[f][b + 1], t);
+            for (const WheelTube& tube : shape.tubes) {
+                for (size_t i = 1; tube.grip && i < tube.path.size(); ++i) {
+                    const Vec3 a = tube.path[i - 1], ab = tube.path[i] - a;
+                    const Vec3 to = p - a - ab * clampf(dot(p - a, ab) / dot(ab, ab), 0, 1);
+                    least = std::min(least, length(to) - tube.radius - h.radius[f][b] - 0.0018f);
+                }
+            }
+        }
+    }
+    return least;
+}
+
+static bool same(const Hand& a, const Hand& b, float eps) {
+    bool ok = near(a.wrist, b.wrist, eps) && near(a.palm, b.palm, eps) && near(a.elbow, b.elbow, eps);
+    for (int f = 0; f < kFingers; ++f)
+        for (int j = 0; j < kFingerJoints; ++j) ok = ok && near(a.joints[f][j], b.joints[f][j], eps);
+    return ok;
+}
+
+static void testGrip() {
+    constexpr float kFrame = 1 / 90.0f;
+    const auto hold = [](WheelGrip& grip, const Hand& h, const WheelShape& shape, const Pose& wheel, int frames) {
+        Hand out;
+        for (int i = 0; i < frames; ++i) out = grip.apply(h, shape, wheel, 1, kFrame);
+        return out;
+    };
+    for (int car = 0; car < kCars; ++car) {
+        const WheelShape& shape = wheelShape(car);
+        for (const bool left : {false, true}) {
+            for (const Vec3 error : {Vec3{}, Vec3{0.03f, 0.02f, -0.02f}, Vec3{-0.02f, -0.03f, 0.04f}}) {
+                const Hand seen = test::handAtWheel(test::curled(-0.62f, -0.25f), left, car, error);
+                WheelGrip grip;
+                const Hand held = hold(grip, seen, shape, {}, 60);
+                CHECK(grip.holding());
+                for (int f = 0; f < kFingers; ++f) {
+                    const float g = gap(shape, held, f);
+                    if (f > 0) CHECK(g < 0.003f);  // liegt auf ...
+                    CHECK(g > -0.0025f);           // ... und steckt nicht im Griff
+                    for (int b = 0; b < kFingerBones; ++b) {
+                        CHECK(near(length(held.joints[f][b + 1] - held.joints[f][b]),
+                                   length(seen.joints[f][b + 1] - seen.joints[f][b]), 1e-4f));
+                    }
+                }
+                // Die Hand bleibt am Griff, wenn sie sich mit dem Lenkrad dreht, egal wo es steht.
+                const Pose turned = wheelPose(WheelPlacement{}, 1.2f);
+                const Hand after = hold(grip, transformHand(turned, seen), shape, turned, 5);
+                CHECK(same(after, transformHand(turned, held), 2e-3f));
+                // Loslassen: Nach kurzer Zeit zählt wieder nur die Messung, und zwar ohne Sprung.
+                const Hand open = test::handAtWheel(test::curled(-0.1f, -0.1f), left, car, error);
+                const Hand first = hold(grip, open, shape, {}, 1);
+                CHECK(!grip.holding() && !same(first, open, 1e-3f));
+                CHECK(same(hold(grip, open, shape, {}, 30), open, 1e-6f));
+            }
+        }
+        // Eine Faust fern vom Lenkrad und eine flache Hand davor bleiben unverändert.
+        WheelGrip grip;
+        const Hand far = test::handAtWheel(test::curled(-0.62f, -0.25f), false, car, {0.15f, 0, 0.1f});
+        CHECK(same(hold(grip, far, shape, {}, 30), far, 1e-6f) && !grip.holding());
+        const Hand flat = test::handAtWheel(bindHand(), false, car, {});
+        CHECK(same(hold(grip, flat, shape, {}, 30), flat, 1e-6f) && !grip.holding());
+        // Gestreckter Zeigefinger an der Schaltwippe bleibt gestreckt, die anderen greifen.
+        Hand paddle = test::curled(-0.62f, -0.25f);
+        for (int j = 2; j < kFingerJoints; ++j) paddle.joints[1][j] = bindHand().joints[1][j];
+        const Hand shift = hold(grip, test::handAtWheel(paddle, false, car, {}), shape, {}, 60);
+        CHECK(near(length(shift.joints[1][4] - shift.joints[1][1]), length(paddle.joints[1][4] - paddle.joints[1][1]), 1e-3f));
+        CHECK(gap(shape, shift, 3) < 0.003f);
+    }
+    // Entartete Daten dürfen keine NaN erzeugen.
+    WheelGrip grip;
+    const Hand odd = hold(grip, Hand{}, wheelShape(0), {}, 3);
+    CHECK(std::isfinite(odd.palm.x) && std::isfinite(odd.joints[1][4].x));
+}
+
 int main() {
     testMath();
     testConfig();
@@ -211,6 +354,9 @@ int main() {
     testMesh();
     testSkin();
     testHoloWindow();
+    testTelemetry();
+    testWheel();
+    testGrip();
     std::printf(g_failed ? "%d Prüfungen fehlgeschlagen\n" : "Alle Kern-Tests bestanden\n", g_failed);
     return g_failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

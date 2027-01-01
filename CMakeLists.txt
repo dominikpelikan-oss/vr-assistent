@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(VrAssistent VERSION 0.2.0 LANGUAGES C CXX)
+project(VrAssistent VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,9 +22,12 @@ set(VRA_TEST_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/tests>")
 # --- Plattformunabhängiger Kern ---------------------------------------------------------------
 add_library(core STATIC
     src/core/config.cpp
+    src/core/grip.cpp
     src/core/hand.cpp
     src/core/hand_mesh.cpp
-    src/core/holo_window.cpp)
+    src/core/holo_window.cpp
+    src/core/telemetry.cpp
+    src/core/wheel.cpp)
 target_include_directories(core PUBLIC src)
 
 enable_testing()
@@ -72,6 +75,7 @@ add_library(vrwin STATIC
     src/win/hand_overlay.cpp
     src/win/hand_renderer.cpp
     src/win/leap_source.cpp
+    src/win/telemetry_source.cpp
     src/win/xr_api.cpp)
 target_link_libraries(vrwin PUBLIC core OpenXR::headers d3d11 shell32 ole32 user32)
 target_compile_definitions(vrwin PUBLIC UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS VRA_VERSION="${PROJECT_VERSION}")

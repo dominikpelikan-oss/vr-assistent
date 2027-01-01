@@ -16,6 +16,7 @@ constexpr int kBones = kArmBone + 1;
 // Maße entlang des Unterarms in mm (z in Ruhehaltung), gemeinsam mit dem Shader genutzt.
 constexpr float kStrapStart = 16, kStrapEnd = 38;  // Klettlasche
 constexpr float kCuffEnd = 57;                     // Ende der Stulpe, danach Ärmel des Rennanzugs
+constexpr float kSleeveFade = 95, kSleeveEnd = 150;  // ab hier blendet der Ärmel aus bzw. ist er weg
 
 struct HandVertex {
     Vec3 position;       // rechte Hand in Ruhehaltung, Meter, Handgelenk im Ursprung

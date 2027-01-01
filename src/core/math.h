@@ -54,6 +54,19 @@ inline Quat axisAngle(Vec3 axis, float rad) {
     return {n.x * s, n.y * s, n.z * s, std::cos(rad * 0.5f)};
 }
 
+// Kürzeste Drehung, die die Richtung a auf b bringt (beide normiert).
+inline Quat rotationBetween(Vec3 a, Vec3 b) {
+    const Vec3 axis = cross(a, b);
+    return axisAngle(length(axis) > 1e-6f ? axis : Vec3{1, 0, 0}, std::atan2(length(axis), dot(a, b)));
+}
+// Überblendung zweier Drehungen auf dem kürzeren Weg.
+inline Quat blend(Quat a, Quat b, float t) {
+    const float s = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -t : t;
+    const Quat q{a.x * (1 - t) + b.x * s, a.y * (1 - t) + b.y * s, a.z * (1 - t) + b.z * s, a.w * (1 - t) + b.w * s};
+    const float l = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    return l > 1e-6f ? Quat{q.x / l, q.y / l, q.z / l, q.w / l} : a;
+}
+
 // Rotation aus drei orthonormalen, rechtshändigen Achsen (Spalten der Matrix).
 inline Quat fromAxes(Vec3 ax, Vec3 ay, Vec3 az) {
     Quat q;
@@ -82,6 +95,9 @@ struct Pose {
 
 inline Vec3 transform(const Pose& t, Vec3 v) { return rotate(t.q, v) + t.p; }
 inline Pose operator*(const Pose& a, const Pose& b) { return {a.q * b.q, transform(a, b.p)}; }
+
+inline Pose inverse(const Pose& t) { return {conjugate(t.q), rotate(conjugate(t.q), -t.p)}; }
+inline Pose blend(const Pose& a, const Pose& b, float t) { return {blend(a.q, b.q, t), lerp(a.p, b.p, t)}; }
 
 // Affine 3x4-Matrix, zeilenweise abgelegt (direkt als float4[3] im Shader nutzbar).
 struct Mat34 {

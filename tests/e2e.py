@@ -82,12 +82,21 @@ def simulate(name, exe=tests / "iRacingSim64DX11.exe", frames=90, shots="", **en
     return (code, read(result).strip(), *(map(int, end.groups()) if end else (0, 0, 999)))
 
 
+def share(path, matches):
+    """Anteil der Pixel, für die matches(rot, grün, blau) gilt."""
+    pixels = path.read_bytes()[54:] if path.exists() else b""
+    hits = sum(1 for b, g, r in zip(pixels[0::3], pixels[1::3], pixels[2::3]) if matches(r, g, b))
+    return hits / max(len(pixels) // 3, 1)
+
+
 def color_share(path, red, green, blue):
     """Anteil der Pixel in (ungefähr) dieser Farbe."""
-    pixels = path.read_bytes()[54:]
-    hits = sum(1 for b, g, r in zip(pixels[0::3], pixels[1::3], pixels[2::3])
-               if abs(r - red) < 12 and abs(g - green) < 12 and abs(b - blue) < 12)
-    return hits / (len(pixels) // 3)
+    return share(path, lambda r, g, b: abs(r - red) < 12 and abs(g - green) < 12 and abs(b - blue) < 12)
+
+
+def green_share(path):
+    """Anteil des grünen Lenkrad-Umrisses."""
+    return share(path, lambda r, g, b: g > 60 and g > 1.3 * r and g > 1.3 * b)
 
 
 print("Vorbereitung")
@@ -98,7 +107,9 @@ shutil.rmtree(app_data, ignore_errors=True)
 # Testrechner haben keine Grafikkarte. Kleinste Auflösung, damit die Attrappen trotzdem flüssig laufen;
 # das Aussehen in voller Auflösung zeigt hand_preview.
 app_data.mkdir(parents=True)
-(app_data / "config.ini").write_text("hands_resolution = 256\n")
+# Sensor fest am Rig, dann liegen die Hände dort, wo die Grundeinstellung das Lenkrad vermutet.
+config = "sensor_position = 1\nhands_resolution = 256\nwheel_bmwm4gt3_enabled = 1\nwheel_dallarap217_enabled = 1\n"
+(app_data / "config.ini").write_text(config)
 leap_dll.parent.mkdir(parents=True, exist_ok=True)
 shutil.copy(tests / "LeapC.dll", leap_dll)
 reg("add", OPENXR, "/v", "ActiveRuntime", "/t", "REG_SZ", "/d", win(tests / "mock_runtime.json"), "/f")
@@ -109,10 +120,20 @@ check((installed / "VrAssistentLayer.dll").exists() and (installed / "VrAssisten
 
 print("Rennen mit Händen")
 # Die Hände erscheinen erst, wenn Modell und Shader im Hintergrund fertig sind, daher die Ladezeit.
-code, text, frames, hands, bad = simulate("rennen", shots="80", SIM_LOADING_MS="3000")
+code, text, frames, hands, bad = simulate("rennen", shots="80", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3")
 check(code == 0 and text.endswith("OK"), f"iRacing-Attrappe läuft fehlerfrei, Direct3D-Zustand unverändert ({text!r})")
 check(hands > 30, f"Hände in {hands} von {frames} Bildern")
 check(bad == 0, f"{bad} Regelverstöße gegen OpenXR")
+check("Lenkrad: BMW M4 GT3" in read(app_data / "layer.log"), "Auto wird an der Telemetrie erkannt")
+check(green_share(out / "rennen_80.bmp") < 0.0001, "Das Lenkrad selbst bleibt unsichtbar")
+
+print("Lenkrad ausrichten")
+(app_data / "config.ini").write_text(config + "wheel_outline = 1\n")
+code, text, frames, hands, bad = simulate("umriss", shots="80", SIM_LOADING_MS="3000", SIM_CAR="dallarap217")
+check("Lenkrad: Dallara P217" in read(app_data / "layer.log"), "Anderes Auto, anderes Lenkrad")
+check(green_share(out / "umriss_80.bmp") > 0.005, f"Umriss ist zu sehen ({green_share(out / 'umriss_80.bmp'):.2%} des Bildes)")
+check(code == 0 and bad == 0, "auch damit keine Fehler")
+(app_data / "config.ini").write_text(config.replace("sensor_position = 1", "sensor_position = 0"))
 
 print("Laufzeit lehnt die Hand-Ebenen ab")
 code, text, frames, hands, bad = simulate("abgelehnt", SIM_LOADING_MS="3000", MOCK_REJECT="1")

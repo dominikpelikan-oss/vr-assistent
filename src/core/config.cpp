@@ -44,6 +44,22 @@ void visit(Config& c, Visitor&& v) {
     v("hands_color_b", c.hands.color[2], 0.f, 1.f);
     v("hands_prediction_ms", c.hands.predictionMs, 0.f, 50.f);
 
+    v("wheel_outline", c.wheel.outline);
+    const char* const wheelKeys[kCars][6] = {
+        {"wheel_bmwm4gt3_enabled", "wheel_bmwm4gt3_x_mm", "wheel_bmwm4gt3_y_mm", "wheel_bmwm4gt3_z_mm",
+         "wheel_bmwm4gt3_tilt_deg", "wheel_bmwm4gt3_size_percent"},
+        {"wheel_dallarap217_enabled", "wheel_dallarap217_x_mm", "wheel_dallarap217_y_mm", "wheel_dallarap217_z_mm",
+         "wheel_dallarap217_tilt_deg", "wheel_dallarap217_size_percent"}};
+    for (int i = 0; i < kCars; ++i) {
+        WheelPlacement& w = c.wheel.cars[i];
+        v(wheelKeys[i][0], w.enabled);
+        v(wheelKeys[i][1], w.xMm, -400.f, 400.f);
+        v(wheelKeys[i][2], w.yMm, -700.f, 200.f);
+        v(wheelKeys[i][3], w.zMm, -1000.f, -200.f);
+        v(wheelKeys[i][4], w.tiltDeg, -20.f, 70.f);
+        v(wheelKeys[i][5], w.sizePercent, 70.f, 130.f);
+    }
+
     v("menu_automatic", c.panel.automatic);
     choice("menu_source", c.panel.source);
     v("menu_distance_m", c.panel.distanceM, 0.5f, 5.f);

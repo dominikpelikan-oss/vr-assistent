@@ -1,12 +1,12 @@
-// Ersatz für LeapC.dll: liefert zwei bewegte Hände am Lenkrad, als säße der Sensor vorne an der
-// Brille. Dient nur den automatischen Tests.
+// Ersatz für LeapC.dll: liefert zwei bewegte Hände am Lenkrad, je nach Modus als säße der Sensor
+// vorne an der Brille oder fest am Rig. Dient nur den automatischen Tests.
 #define NOMINMAX
 #include <windows.h>
 
 #include <cstring>
 #include <deque>
 
-#include "core/hand_mesh.h"
+#include "test_hands.h"
 #include "win/leapc_types.h"
 
 using namespace vra;
@@ -20,44 +20,26 @@ int64_t now() {
     return static_cast<int64_t>(static_cast<double>(t.QuadPart) / static_cast<double>(f.QuadPart) * 1e6);
 }
 
+int g_mode = -1;
+
 struct Packet {
     LeapTrackingEvent event;
     LeapHand hands[2];
 };
 
+// Hände am Lenkrad, das vor dem Kopf genau dort steht, wo es die Grundeinstellung vermutet.
 Hand wheelHand(bool left, double seconds) {
-    Hand h = bindHand();
-    // Finger um den Lenkradkranz krümmen.
-    for (int f = 0; f < kFingers; ++f) {
-        const Vec3 axis = f == 0 ? Vec3{0.2f, 0.9f, -0.3f} : Vec3{1, 0, 0};
-        const float step = f == 0 ? -0.25f : -0.62f - 0.06f * static_cast<float>(std::sin(seconds * 2 + f));
-        float angle = 0;
-        Vec3 old = h.joints[f][1], fresh = old;
-        for (int j = 2; j < kFingerJoints; ++j) {
-            angle += step;
-            const Vec3 bone = h.joints[f][j] - old;
-            old = h.joints[f][j];
-            fresh = fresh + rotate(axisAngle(axis, angle), bone);
-            h.joints[f][j] = fresh;
-        }
-    }
-    if (left) {
-        h.left = true;
-        for (auto& finger : h.joints)
-            for (Vec3& j : finger) j.x = -j.x;
-        h.palm.x = -h.palm.x;
-    }
-    // Lage im Kopf-Koordinatensystem: Lenkrad etwa 45 cm vor und 25 cm unter den Augen.
-    const float side = left ? -1.0f : 1.0f;
-    const Pose grip{axisAngle({0, 0, 1}, side * -0.5f) * axisAngle({1, 0, 0}, 0.75f),
-                    {side * 0.17f, -0.30f + 0.01f * static_cast<float>(std::sin(seconds)), -0.33f}};
-    return transformHand(grip, h);
+    const auto wave = [seconds](double speed) { return static_cast<float>(std::sin(seconds * speed)); };
+    const Hand right = test::curled(-0.62f - 0.06f * wave(2), -0.25f);
+    return transformHand(wheelPose(WheelPlacement{}, 0), test::handAtWheel(right, left, 0, {0.01f, 0.01f * wave(1), 0.02f}));
 }
 
 LeapVector mm(Vec3 v) { return {v.x * 1000, v.y * 1000, v.z * 1000}; }
 
 Packet makePacket(int64_t time) {
-    const Pose sensor = sensorPose(MountConfig{});
+    MountConfig mount;
+    mount.type = g_mode == 1 ? MountType::Headset : MountType::Desk;
+    const Pose sensor = sensorPose(mount);
     const Pose toSensor{conjugate(sensor.q), rotate(conjugate(sensor.q), -sensor.p)};
     Packet p{};
     for (int i = 0; i < 2; ++i) {
@@ -83,7 +65,6 @@ Packet makePacket(int64_t time) {
     return p;
 }
 
-int g_mode = -1;
 int g_step = 0;
 Packet g_packet;
 
@@ -112,7 +93,7 @@ EXPORT uint32_t LeapPollConnection(void*, uint32_t, LeapMessage* message) {
         message->type = g_step++ == 0 ? kLeapConnection : kLeapDevice;
         return 0;
     }
-    if (g_mode != 1) return kLeapTimeout;  // nur im Headset-Modus gibt es Daten
+    if (g_mode < 0) return kLeapTimeout;  // ohne gewählten Modus gibt es keine Daten
     g_packet = makePacket(now());
     g_packet.event.hands = g_packet.hands;
     message->type = kLeapTracking;

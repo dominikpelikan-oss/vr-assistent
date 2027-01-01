@@ -29,6 +29,22 @@ struct HandConfig {
     float predictionMs = 10;
 };
 
+// Autos, deren Lenkrad das Programm kennt. Reihenfolge wie in wheel.cpp.
+constexpr int kCars = 2;  // 0 = BMW M4 GT3, 1 = Dallara P217 (LMP2)
+
+// Lage des Lenkrads im Spiel, gemessen vom zentrierten Kopf (x = rechts, y = oben, z = nach hinten).
+struct WheelPlacement {
+    bool enabled = false;  // erst nach dem Ausrichten, sonst verschwände die Hand an der falschen Stelle
+    float xMm = 0, yMm = -270, zMm = -520;
+    float tiltDeg = 20;  // Oberkante vom Fahrer weg
+    float sizePercent = 100;
+};
+
+struct WheelConfig {
+    bool outline = false;  // Umriss zum Ausrichten in der Brille zeigen
+    WheelPlacement cars[kCars];
+};
+
 struct PanelConfig {
     bool automatic = true;  // Menü zeigen, sobald iRacing läuft
     PanelSource source = PanelSource::IRacing;
@@ -41,6 +57,7 @@ struct PanelConfig {
 struct Config {
     MountConfig mount;
     HandConfig hands;
+    WheelConfig wheel;
     PanelConfig panel;
 
     // Unbekannte Schlüssel werden ignoriert, ungültige oder fehlende Werte bleiben auf dem

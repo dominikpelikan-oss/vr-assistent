@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "win/glove_shader.h"
+#include "win/wheel_shader.h"
 
 namespace vra {
 namespace {
@@ -23,19 +24,35 @@ struct Constants {
 };
 static_assert(sizeof(Constants) % 16 == 0);
 
+struct WheelConstants {
+    Mat34 world;
+    Mat44 viewProjection;
+    float color[3];
+    float opacity;
+    float eye[3];
+    float scale;
+};
+static_assert(sizeof(WheelConstants) % 16 == 0);
+
 // Aufbau von res/glove_textures.bin, siehe tools/make_textures.py
 constexpr UINT kTextureSize = 512, kTextureMips = 10;
 
 std::string shaderSource() {
-    char sizes[160];
-    std::snprintf(sizes, sizeof(sizes), "#define STRAP_START %.2f\n#define STRAP_END %.2f\n#define CUFF_END %.2f\n",
-                  kStrapStart, kStrapEnd, kCuffEnd);
+    char sizes[200];
+    std::snprintf(sizes, sizeof(sizes),
+                  "#define STRAP_START %.2f\n#define STRAP_END %.2f\n#define CUFF_END %.2f\n"
+                  "#define SLEEVE_FADE %.2f\n#define SLEEVE_END %.2f\n#define SAMPLES %u\n",
+                  kStrapStart, kStrapEnd, kCuffEnd, kSleeveFade, kSleeveEnd, kSamples);
     return std::string(sizes) + kGloveShaderForm + kGloveShaderLight;
 }
 
 struct Shaders {
     ComPtr<ID3DBlob> vs, ps;
 };
+const Shaders& wheelShaders() {
+    static const Shaders shaders{compileShader(kWheelShader, "vsMain", "vs_5_0"), compileShader(kWheelShader, "psMain", "ps_5_0")};
+    return shaders;
+}
 const Shaders& gloveShaders() {
     static const Shaders shaders = [] {
         const std::string source = shaderSource();
@@ -55,11 +72,22 @@ std::span<const uint8_t> gloveTextures() {
     return {static_cast<const uint8_t*>(LockResource(data)), SizeofResource(module, info)};
 }
 
+bool upload(ID3D11DeviceContext* context, ID3D11Buffer* buffer, const void* data, size_t bytes) {
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    if (FAILED(context->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+    std::memcpy(mapped.pData, data, bytes);
+    context->Unmap(buffer, 0);
+    return true;
+}
+
 float toLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 
 }  // namespace
 
-void HandRenderer::prepare() { gloveShaders(); }
+void HandRenderer::prepare() {
+    gloveShaders();
+    wheelShaders();
+}
 
 bool HandRenderer::init(ID3D11Device* device, const HandMesh& mesh) {
     m_device = device;
@@ -102,8 +130,17 @@ bool HandRenderer::init(ID3D11Device* device, const HandMesh& mesh) {
     depth.DepthEnable = TRUE;
     depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
     depth.DepthFunc = D3D11_COMPARISON_LESS;
-    D3D11_BLEND_DESC blend{};  // Deckkraft gilt für die ganze Hand, daher kein Mischen untereinander
+    // Der auslaufende Ärmel belegt nur einen Teil der Abtastpunkte und verdeckt so nichts dahinter.
+    // Die Deckkraft (Mischfaktor) gilt für die ganze Hand, daher kein Mischen untereinander.
+    D3D11_BLEND_DESC blend{};
+    blend.AlphaToCoverageEnable = TRUE;
     blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    blend.RenderTarget[0].BlendEnable = TRUE;
+    blend.RenderTarget[0].SrcBlend = blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_BLEND_FACTOR;
+    blend.RenderTarget[0].DestBlend = blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+    blend.RenderTarget[0].BlendOp = blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    D3D11_BLEND_DESC over = blend;  // vor einem sichtbaren Lenkrad
+    over.RenderTarget[0].DestBlend = over.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
 
     m_indexCount = static_cast<UINT>(mesh.indices.size());
     HRESULT hr = S_OK;
@@ -115,11 +152,72 @@ bool HandRenderer::init(ID3D11Device* device, const HandMesh& mesh) {
         !ok(device->CreateBuffer(&cb, nullptr, &m_constants)) ||
         !ok(device->CreateRasterizerState(&raster, &m_rasterRight)) ||
         !ok(device->CreateRasterizerState(&mirrored, &m_rasterLeft)) ||
-        !ok(device->CreateDepthStencilState(&depth, &m_depthState)) || !ok(device->CreateBlendState(&blend, &m_blend))) {
+        !ok(device->CreateDepthStencilState(&depth, &m_depthState)) || !ok(device->CreateBlendState(&blend, &m_blend)) ||
+        !ok(device->CreateBlendState(&over, &m_blendOver))) {
         logLine("Handdarstellung: Direct3D-Objekte: 0x%08lX", hr);
         return false;
     }
-    return createTextures();
+    return createTextures() && createWheels();
+}
+
+bool HandRenderer::createWheels() {
+    const auto& [vs, ps] = wheelShaders();
+    if (!vs || !ps) return false;
+    const D3D11_INPUT_ELEMENT_DESC layout[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(WheelVertex, position), D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(WheelVertex, normal), D3D11_INPUT_PER_VERTEX_DATA, 0},
+    };
+    const CD3D11_BUFFER_DESC constants(sizeof(WheelConstants), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
+    HRESULT hr = m_device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &m_wheelVs);
+    if (SUCCEEDED(hr)) hr = m_device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &m_wheelPs);
+    if (SUCCEEDED(hr)) hr = m_device->CreateInputLayout(layout, ARRAYSIZE(layout), vs->GetBufferPointer(), vs->GetBufferSize(), &m_wheelLayout);
+    if (SUCCEEDED(hr)) hr = m_device->CreateBuffer(&constants, nullptr, &m_wheelConstants);
+    for (int car = 0; car < kCars; ++car) {
+        const WheelMesh mesh = buildWheelMesh(wheelShape(car));
+        Wheel& wheel = m_wheels[car];
+        const CD3D11_BUFFER_DESC vb(static_cast<UINT>(mesh.vertices.size() * sizeof(WheelVertex)), D3D11_BIND_VERTEX_BUFFER, D3D11_USAGE_IMMUTABLE);
+        const CD3D11_BUFFER_DESC ib(static_cast<UINT>(mesh.indices.size() * sizeof(uint32_t)), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE);
+        const D3D11_SUBRESOURCE_DATA vbData{mesh.vertices.data()}, ibData{mesh.indices.data()};
+        if (SUCCEEDED(hr)) hr = m_device->CreateBuffer(&vb, &vbData, &wheel.vertices);
+        if (SUCCEEDED(hr)) hr = m_device->CreateBuffer(&ib, &ibData, &wheel.indices);
+        wheel.indexCount = static_cast<UINT>(mesh.indices.size());
+    }
+    if (FAILED(hr)) logLine("Handdarstellung: Lenkrad: 0x%08lX", hr);
+    return SUCCEEDED(hr);
+}
+
+bool HandRenderer::drawWheel(ID3D11DeviceContext* context, const WheelView& view, const Mat44& viewProjection, Vec3 eye) {
+    const Wheel& wheel = m_wheels[std::clamp(view.car, 0, kCars - 1)];
+    WheelConstants constants{};
+    const Quat& q = view.pose.q;
+    constants.world = fromColumns(rotate(q, {1, 0, 0}), rotate(q, {0, 1, 0}), rotate(q, {0, 0, 1}), view.pose.p);
+    constants.viewProjection = viewProjection;
+    std::copy(std::begin(view.color), std::end(view.color), constants.color);
+    constants.opacity = view.opacity;
+    constants.eye[0] = eye.x;
+    constants.eye[1] = eye.y;
+    constants.eye[2] = eye.z;
+    constants.scale = view.scale;
+    if (!upload(context, m_wheelConstants.Get(), &constants, sizeof(constants))) return false;
+
+    const UINT stride = sizeof(WheelVertex), offset = 0;
+    context->IASetInputLayout(m_wheelLayout.Get());
+    context->IASetVertexBuffers(0, 1, wheel.vertices.GetAddressOf(), &stride, &offset);
+    context->IASetIndexBuffer(wheel.indices.Get(), DXGI_FORMAT_R32_UINT, 0);
+    context->VSSetShader(m_wheelVs.Get(), nullptr, 0);
+    context->VSSetConstantBuffers(0, 1, m_wheelConstants.GetAddressOf());
+    context->PSSetShader(m_wheelPs.Get(), nullptr, 0);
+    context->PSSetConstantBuffers(0, 1, m_wheelConstants.GetAddressOf());
+    // Zum Verdecken genügt die Tiefe, Farbe bekommt das Bild dann keine.
+    if (view.opacity > 0) {
+        context->OMSetRenderTargets(1, m_colorView.GetAddressOf(), m_depthView.Get());
+    } else {
+        context->OMSetRenderTargets(0, nullptr, m_depthView.Get());
+    }
+    context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    context->RSSetState(m_rasterRight.Get());
+    context->DrawIndexed(wheel.indexCount, 0, 0);
+    return true;
 }
 
 bool HandRenderer::createTextures() {
@@ -187,7 +285,7 @@ bool HandRenderer::ensureTargets(DXGI_FORMAT format, uint32_t size) {
 
 bool HandRenderer::render(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Vec3 eye,
                           const HandConfig& style, float alpha, ID3D11Texture2D* target, DXGI_FORMAT format,
-                          uint32_t size) {
+                          uint32_t size, const WheelView* wheel) {
     if (!ensureTargets(format, size)) return false;
 
     const float clear[4] = {};
@@ -203,33 +301,34 @@ bool HandRenderer::render(ID3D11DeviceContext* context, std::span<const Hand> ha
         constants.eye[2] = eye.z;
         constants.brightness = style.brightness;
 
-        const UINT stride = sizeof(HandVertex), offset = 0;
         const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(size), static_cast<float>(size), 0, 1};
-        context->IASetInputLayout(m_layout.Get());
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->HSSetShader(nullptr, nullptr, 0);
+        context->DSSetShader(nullptr, nullptr, 0);
+        context->GSSetShader(nullptr, nullptr, 0);
+        context->RSSetViewports(1, &viewport);
+        context->OMSetDepthStencilState(m_depthState.Get(), 0);
+        if (wheel && !drawWheel(context, *wheel, constants.viewProjection, eye)) return false;
+        context->OMSetRenderTargets(1, m_colorView.GetAddressOf(), m_depthView.Get());
+
+        const float cover = constants.opacity, factor[4] = {cover, cover, cover, cover};
+        context->OMSetBlendState(wheel && wheel->opacity > 0 ? m_blendOver.Get() : m_blend.Get(), factor, 0xFFFFFFFF);
+
+        const UINT stride = sizeof(HandVertex), offset = 0;
+        context->IASetInputLayout(m_layout.Get());
         context->IASetVertexBuffers(0, 1, m_vertices.GetAddressOf(), &stride, &offset);
         context->IASetIndexBuffer(m_indices.Get(), DXGI_FORMAT_R32_UINT, 0);
         context->VSSetShader(m_vs.Get(), nullptr, 0);
         context->VSSetConstantBuffers(0, 1, m_constants.GetAddressOf());
-        context->HSSetShader(nullptr, nullptr, 0);
-        context->DSSetShader(nullptr, nullptr, 0);
-        context->GSSetShader(nullptr, nullptr, 0);
         context->PSSetShader(m_ps.Get(), nullptr, 0);
         context->PSSetConstantBuffers(0, 1, m_constants.GetAddressOf());
         ID3D11ShaderResourceView* textures[kTextures];
         for (UINT i = 0; i < kTextures; ++i) textures[i] = m_textures[i].Get();
         context->PSSetShaderResources(0, kTextures, textures);
         context->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
-        context->RSSetViewports(1, &viewport);
-        context->OMSetDepthStencilState(m_depthState.Get(), 0);
-        context->OMSetBlendState(m_blend.Get(), nullptr, 0xFFFFFFFF);
-        context->OMSetRenderTargets(1, m_colorView.GetAddressOf(), m_depthView.Get());
         for (const Hand& hand : hands) {
             computeSkin(hand, constants.bones);
-            D3D11_MAPPED_SUBRESOURCE mapped;
-            if (FAILED(context->Map(m_constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
-            std::memcpy(mapped.pData, &constants, sizeof(constants));
-            context->Unmap(m_constants.Get(), 0);
+            if (!upload(context, m_constants.Get(), &constants, sizeof(constants))) return false;
             context->RSSetState(hand.left ? m_rasterLeft.Get() : m_rasterRight.Get());
             context->DrawIndexed(m_indexCount, 0, 0);
         }

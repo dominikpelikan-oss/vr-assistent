@@ -26,7 +26,8 @@ struct LayerStatus {
     volatile int32_t state;      // LayerState
     volatile int32_t leapState;  // LeapState
     volatile int32_t visibleHands;
+    volatile int32_t car;        // siehe wheel.h, -1: Lenkrad unbekannt oder nicht im Auto
 };
-constexpr uint32_t kLayerStatusVersion = 1;
+constexpr uint32_t kLayerStatusVersion = 2;
 
 }  // namespace vra

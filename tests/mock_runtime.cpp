@@ -94,7 +94,6 @@ XrPosef xr(const Pose& p) { return {{p.q.x, p.q.y, p.q.z, p.q.w}, {p.p.x, p.p.y,
 Pose pose(const XrPosef& p) {
     return {{p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w}, {p.position.x, p.position.y, p.position.z}};
 }
-Pose inverse(const Pose& p) { return {conjugate(p.q), rotate(conjugate(p.q), -p.p)}; }
 
 // Kopf schwankt leicht und blickt etwas nach unten, wie beim Fahren.
 Pose headAt(XrTime time) {

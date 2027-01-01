@@ -385,6 +385,17 @@ HandMesh buildHandMesh() {
             }
         }
     }
+
+    // Der Ärmel ist ein glattes Rohr. Statt dafür mehr Gitter zu berechnen, wird sein Ende gestreckt.
+    constexpr float kStart = (kCuffEnd + 6) * kMm;
+    float end = kStart + cell;
+    for (const HandVertex& v : mesh.vertices) end = std::max(end, v.position.z);
+    for (HandVertex& v : mesh.vertices) {
+        if (v.position.z <= kStart) continue;
+        const float t = (v.position.z - kStart) / (end - kStart);
+        const float widen = 1 + 0.10f * t;  // zum Ellbogen hin dicker
+        v.position = {v.position.x * widen, v.position.y * widen, kStart + t * (kSleeveEnd * kMm - kStart)};
+    }
     return mesh;
 }
 

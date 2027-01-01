@@ -32,6 +32,7 @@ void HandOverlay::destroy() {
     for (Slot& slot : m_slots) {
         for (Swapchain& s : slot.images) s.destroy();
     }
+    for (Swapchain& s : m_outline) s.destroy();
     if (m_view != XR_NULL_HANDLE) m_api->DestroySpace(m_view);
     if (m_local != XR_NULL_HANDLE) m_api->DestroySpace(m_local);
     m_view = m_local = XR_NULL_HANDLE;
@@ -74,69 +75,118 @@ bool HandOverlay::locate(XrTime displayTime, float predictionMs, Vec3 (&eyes)[2]
     return true;
 }
 
+std::optional<WheelView> HandOverlay::locateWheel(XrTime displayTime, const Config& config, const WheelInput& input) {
+    if (input.car < 0 || input.car >= kCars) return std::nullopt;
+    const WheelPlacement& placement = config.wheel.cars[input.car];
+    if (!placement.enabled && !config.wheel.outline) return std::nullopt;
+    Pose base;
+    if (input.space != XR_NULL_HANDLE) {
+        // Zentriert das Spiel die Sicht neu, verschiebt es seinen Bezugsraum, und das Cockpit wandert
+        // mit. Liegt dieser Raum dagegen weit weg (Ursprung am Boden), zählt die Sitzposition.
+        XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+        constexpr XrSpaceLocationFlags kLocated = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if (XR_SUCCEEDED(m_api->LocateSpace(input.space, m_local, displayTime, &location)) &&
+            (location.locationFlags & kLocated) == kLocated) {
+            const Pose game = fromXr(location.pose);
+            if (length(game.p) < 0.6f) base = game;
+            if (m_loggedCar != input.car) {
+                logLine("Lenkrad: %s, Bezugsraum des Spiels bei %.2f %.2f %.2f m", wheelShape(input.car).name, game.p.x, game.p.y, game.p.z);
+                m_loggedCar = input.car;
+            }
+        }
+    }
+    return WheelView{input.car, base * wheelPose(placement, input.steering), placement.sizePercent * 0.01f, 0};
+}
+
+bool HandOverlay::submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window,
+                         Swapchain (&images)[2], const Vec3 (&eyes)[2], const HandConfig& style, float alpha,
+                         const WheelView* wheel, std::vector<XrCompositionLayerQuad>& layers) {
+    const bool stereo = style.mode == HandMode::Stereo;
+    const auto size = static_cast<uint32_t>(style.resolution);
+    for (int eye = 0; eye < (stereo ? 2 : 1); ++eye) {
+        Swapchain& image = images[eye];
+        if ((image.width() != size || !image.valid()) && !image.create(*m_api, m_session, size, size)) return false;
+        ID3D11Texture2D* target = image.acquire();
+        if (!target ||
+            !m_renderer.render(context, hands, window, eyes[eye], style, alpha, target, image.format(), size, wheel) ||
+            !image.release()) {
+            return false;
+        }
+        XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        quad.space = m_local;
+        quad.eyeVisibility = !stereo ? XR_EYE_VISIBILITY_BOTH : (eye == 0 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT);
+        quad.subImage = image.subImage();
+        quad.pose = toXr(window.pose);
+        quad.size = {window.halfSize * 2, window.halfSize * 2};
+        layers.push_back(quad);
+    }
+    return true;
+}
+
 void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapSource& leap, const Config& config,
-                         std::vector<XrCompositionLayerQuad>& layers) {
+                         std::vector<XrCompositionLayerQuad>& layers, const WheelInput& input) {
     m_visibleHands = 0;
     if (m_failed || m_local == XR_NULL_HANDLE) return;
     const float dt = m_lastTime ? clampf(static_cast<float>(displayTime - m_lastTime) * 1e-9f, 0, 0.1f) : 0;
     m_lastTime = displayTime;
 
+    std::optional<WheelView> wheel = locateWheel(displayTime, config, input);
+    const bool outline = wheel && config.wheel.outline;
     const HandFrame frame = config.hands.enabled ? leap.sample(config.hands.predictionMs) : HandFrame{};
-    if (!frame.count && m_slots[0].alpha <= 0 && m_slots[1].alpha <= 0) return;
+    if (!frame.count && m_slots[0].alpha <= 0 && m_slots[1].alpha <= 0 && !outline) return;
 
     Vec3 eyes[2];
     Pose head;
     if (!locate(displayTime, config.hands.predictionMs, eyes, head)) return;
+    if (config.hands.mode != HandMode::Stereo) eyes[0] = eyes[1] = lerp(eyes[0], eyes[1], 0.5f);
 
     const Pose sensor = config.mount.type == MountType::Headset ? head * sensorPose(config.mount) : sensorPose(config.mount);
     bool seen[2] = {};
     for (int i = 0; i < frame.count; ++i) {
         const int side = frame.hands[i].left ? 0 : 1;
-        m_slots[side].hand = transformHand(sensor, frame.hands[i]);
+        Slot& slot = m_slots[side];
+        slot.hand = transformHand(sensor, frame.hands[i]);
+        if (wheel && config.wheel.cars[wheel->car].enabled) {
+            slot.hand = slot.grip.apply(slot.hand, wheelShape(wheel->car), wheel->pose, wheel->scale, dt);
+        } else {
+            slot.grip.reset();
+        }
         seen[side] = true;
     }
 
-    const bool stereo = config.hands.mode == HandMode::Stereo;
-    if (!stereo) eyes[0] = eyes[1] = lerp(eyes[0], eyes[1], 0.5f);
-    const auto size = static_cast<uint32_t>(config.hands.resolution);
     const size_t before = layers.size();
-
-    for (int side = 0; side < 2; ++side) {
+    bool ok = true;
+    if (outline) {
+        HoloWindow window;
+        window.pose.p = wheel->pose.p;
+        const Vec3 z = normalizeOr(lerp(eyes[0], eyes[1], 0.5f) - window.pose.p, {0, 0, 1});
+        const Vec3 x = normalizeOr(cross({0, 1, 0}, z), {1, 0, 0});
+        window.pose.q = fromAxes(x, cross(z, x), z);
+        window.halfSize = 0.2f * wheel->scale;
+        WheelView visible = *wheel;
+        visible.opacity = 0.6f;
+        visible.color[1] = 0.8f;  // grün, das kommt im Cockpit sonst kaum vor
+        ok = submit(context, {}, window, m_outline, eyes, config.hands, 1, &visible, layers);
+    }
+    for (int side = 0; side < 2 && ok; ++side) {
         Slot& slot = m_slots[side];
         slot.alpha = clampf(slot.alpha + (seen[side] ? dt / 0.10f : -dt / 0.20f), 0, 1);
         if (slot.alpha <= 0) {
             slot.window.halfSize = 0;
+            slot.grip.reset();
             continue;
         }
         ++m_visibleHands;
         slot.window.update(slot.hand, eyes);
-
-        for (int eye = 0; eye < (stereo ? 2 : 1); ++eye) {
-            Swapchain& images = slot.images[eye];
-            if (images.width() != size || !images.valid()) {
-                if (!images.create(*m_api, m_session, size, size)) m_failed = true;
-            }
-            ID3D11Texture2D* target = m_failed ? nullptr : images.acquire();
-            if (!target ||
-                !m_renderer.render(context, {&slot.hand, 1}, slot.window, eyes[eye], config.hands, slot.alpha, target,
-                                   images.format(), size) ||
-                !images.release()) {
-                logLine("Hände: Darstellung abgebrochen, bleibt für diese Sitzung aus");
-                m_failed = true;
-                m_visibleHands = 0;
-                layers.resize(before);
-                return;
-            }
-            XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-            quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-            quad.space = m_local;
-            quad.eyeVisibility = !stereo ? XR_EYE_VISIBILITY_BOTH
-                                         : (eye == 0 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT);
-            quad.subImage = images.subImage();
-            quad.pose = toXr(slot.window.pose);
-            quad.size = {slot.window.halfSize * 2, slot.window.halfSize * 2};
-            layers.push_back(quad);
-        }
+        ok = submit(context, {&slot.hand, 1}, slot.window, slot.images, eyes, config.hands, slot.alpha, wheel ? &*wheel : nullptr, layers);
+    }
+    if (!ok) {
+        logLine("Hände: Darstellung abgebrochen, bleibt für diese Sitzung aus");
+        m_failed = true;
+        m_visibleHands = 0;
+        layers.resize(before);
+        return;
     }
     // Bildinhalt vor der Übergabe an die Laufzeit abschicken.
     context->Flush();

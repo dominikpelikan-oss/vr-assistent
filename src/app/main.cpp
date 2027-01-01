@@ -13,6 +13,7 @@
 #include "app/menu_session.h"
 #include "app/resource.h"
 #include "app/system.h"
+#include "core/grip.h"
 #include "win/hand_renderer.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -24,7 +25,22 @@ using Clock = std::chrono::steady_clock;
 
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kPreviewSize = 560;
-enum Hotkey { kHotkeyCenter = 1, kHotkeySource, kHotkeyHands, kHotkeyHeadset };
+enum Hotkey { kHotkeyCenter = 1, kHotkeySource, kHotkeyHands, kHotkeyHeadset, kHotkeyWheel, kHotkeyNudge = 100 };
+
+// Tasten zum Ausrichten des Lenkrads (mit Strg+Alt), nur belegt, solange der Umriss zu sehen ist.
+struct Nudge {
+    UINT key;
+    float WheelPlacement::*value;
+    float step;
+};
+constexpr Nudge kNudges[] = {
+    {VK_LEFT, &WheelPlacement::xMm, -5},        {VK_RIGHT, &WheelPlacement::xMm, 5},
+    {VK_DOWN, &WheelPlacement::yMm, -5},        {VK_UP, &WheelPlacement::yMm, 5},
+    {VK_NEXT, &WheelPlacement::zMm, 5},         {VK_PRIOR, &WheelPlacement::zMm, -5},
+    {VK_END, &WheelPlacement::tiltDeg, -1},     {VK_HOME, &WheelPlacement::tiltDeg, 1},
+    {VK_OEM_MINUS, &WheelPlacement::sizePercent, -1}, {VK_OEM_PLUS, &WheelPlacement::sizePercent, 1},
+    {VK_SUBTRACT, &WheelPlacement::sizePercent, -1}, {VK_ADD, &WheelPlacement::sizePercent, 1},
+};
 
 constexpr ImVec4 kGood{0.35f, 0.85f, 0.45f, 1}, kWarn{0.98f, 0.75f, 0.25f, 1}, kBad{0.95f, 0.40f, 0.35f, 1},
     kIdle{0.60f, 0.62f, 0.68f, 1};
@@ -54,9 +70,12 @@ private:
     void drawMenuTab();
     void drawHandsTab();
     void drawSensorTab();
+    void drawWheelTab();
     void drawHelpTab();
-    void drawPreview();
-    void renderPreview();
+    void drawPreview(bool withWheel = false);
+    void renderPreview(bool withWheel);
+    void setOutline(bool on);
+    int drivenCar() const { return m_iracing.simulation && m_layerStatus ? m_layerStatus->car : -1; }
     void statusLine(const char* label, const ImVec4& color, const std::string& text);
     void changeLayer(const wchar_t* argument);
     void changed();
@@ -96,6 +115,9 @@ private:
     ComPtr<ID3D11Texture2D> m_preview;
     ComPtr<ID3D11ShaderResourceView> m_previewView;
     int m_previewHands = 0;
+    WheelGrip m_previewGrip[2];
+    int m_wheelCar = 0;        // im Reiter "Lenkrad" gewähltes Auto
+    bool m_nudgeKeys = false;  // Tasten zum Ausrichten sind belegt
 };
 
 App* g_app = nullptr;
@@ -136,6 +158,9 @@ void App::watch() {
         m_leap.start();
     }
 
+    if (drivenCar() >= 0) m_wheelCar = drivenCar();
+    if (before && !m_iracing.simulation && m_config.wheel.outline) setOutline(false);
+
     CaptureTarget target;
     if (m_config.panel.source == PanelSource::IRacing && m_iracing.uiWindow && !IsIconic(m_iracing.uiWindow)) {
         target.window = m_iracing.uiWindow;
@@ -150,6 +175,21 @@ void App::watch() {
 
     if (m_unsaved && Clock::now() - m_changedAt > std::chrono::milliseconds(250)) {
         m_unsaved = !saveConfig(m_config);
+    }
+}
+
+void App::setOutline(bool on) {
+    m_config.wheel.outline = on;
+    if (on) m_config.wheel.cars[m_wheelCar].enabled = true;
+    changed();
+    if (on == m_nudgeKeys) return;
+    m_nudgeKeys = on;
+    for (int i = 0; i < static_cast<int>(std::size(kNudges)); ++i) {
+        if (!on) {
+            UnregisterHotKey(m_window, kHotkeyNudge + i);
+        } else if (!RegisterHotKey(m_window, kHotkeyNudge + i, MOD_CONTROL | MOD_ALT, kNudges[i].key)) {
+            logLine("Taste %u zum Ausrichten des Lenkrads ist schon belegt", kNudges[i].key);
+        }
     }
 }
 
@@ -195,6 +235,18 @@ void App::hotkey(int id) {
         case kHotkeyHeadset:
             if (!m_iracing.simulation) m_override = !m_wanted;
             break;
+        case kHotkeyWheel:
+            if (m_iracing.simulation) setOutline(!m_config.wheel.outline && drivenCar() >= 0);
+            break;
+        default:
+            if (id >= kHotkeyNudge && id < kHotkeyNudge + static_cast<int>(std::size(kNudges))) {
+                const Nudge& nudge = kNudges[id - kHotkeyNudge];
+                m_config.wheel.cars[m_wheelCar].*nudge.value += nudge.step;
+                m_config = Config::parse(m_config.serialize());  // begrenzt auf die erlaubten Werte
+                changed();
+                m_unsaved = !saveConfig(m_config);  // sofort, damit der Umriss der Taste folgt
+            }
+            return;
     }
     watch();
 }
@@ -314,9 +366,9 @@ void App::drawMenuTab() {
     if (c) changed();
 }
 
-void App::drawPreview() {
+void App::drawPreview(bool withWheel) {
     if (!m_previewOk) return;
-    renderPreview();  // nur, solange ein Reiter mit Vorschau offen ist
+    renderPreview(withWheel);  // nur, solange ein Reiter mit Vorschau offen ist
     ImGui::SeparatorText("Vorschau aus Sicht des Fahrers");
     const float side = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 20);
     ImGui::Image(reinterpret_cast<ImTextureID>(m_previewView.Get()), {side, side});
@@ -398,12 +450,57 @@ void App::drawSensorTab() {
     drawPreview();
 }
 
+void App::drawWheelTab() {
+    ImGui::TextWrapped("Damit die Finger das Lenkrad im Spiel greifen und dahinter verschwinden, einmal je Auto ausrichten:");
+    for (const char* step : {"Ins Auto setzen und die Sicht wie gewohnt zentrieren.",
+                             "Strg+Alt+L: In der Brille erscheint der Umriss des Lenkrads.",
+                             "Mit Strg+Alt und den Tasten unten verschieben, bis er auf dem Lenkrad im Spiel liegt.",
+                             "Strg+Alt+L: fertig."}) {
+        ImGui::Bullet();
+        ImGui::TextWrapped("%s", step);
+    }
+    ImGui::TextDisabled("Pfeiltasten: seitlich, hoch, tief. Bild auf/ab: weiter weg, näher.\n"
+                        "Pos1/Ende: Neigung. Plus/Minus: Größe.");
+
+    ImGui::SeparatorText("Auto");
+    ImGui::BeginDisabled(drivenCar() >= 0);
+    for (int car = 0; car < kCars; ++car) {
+        if (car) ImGui::SameLine();
+        ImGui::RadioButton(wheelShape(car).name, &m_wheelCar, car);
+    }
+    ImGui::EndDisabled();
+    if (drivenCar() >= 0) {
+        ImGui::TextColored(kGood, "In iRacing erkannt");
+    } else if (m_iracing.simulation && m_layerStatus) {
+        ImGui::TextColored(kWarn, "Du sitzt in keinem dieser Autos. Die Hände erscheinen dort wie gemessen.");
+    }
+
+    WheelPlacement& w = m_config.wheel.cars[m_wheelCar];
+    bool c = false;
+    c |= ImGui::Checkbox("Hände greifen dieses Lenkrad", &w.enabled);
+    bool outline = m_config.wheel.outline;
+    ImGui::BeginDisabled(drivenCar() < 0);
+    if (ImGui::Checkbox("Umriss in der Brille zeigen", &outline)) setOutline(outline);
+    ImGui::EndDisabled();
+    ImGui::SeparatorText("Lage im Spiel, vom zentrierten Kopf aus");
+    c |= ImGui::SliderFloat("nach rechts", &w.xMm, -400.0f, 400.0f, "%.0f mm");
+    c |= ImGui::SliderFloat("nach oben", &w.yMm, -700.0f, 200.0f, "%.0f mm");
+    float forward = -w.zMm;
+    c |= ImGui::SliderFloat("nach vorne", &forward, 200.0f, 1000.0f, "%.0f mm");
+    w.zMm = -forward;
+    c |= ImGui::SliderFloat("Neigung", &w.tiltDeg, -20.0f, 70.0f, "%.0f°");
+    c |= ImGui::SliderFloat("Größe", &w.sizePercent, 70.0f, 130.0f, "%.0f %%");
+    if (c) changed();
+    drawPreview(true);
+}
+
 void App::drawHelpTab() {
     if (ImGui::BeginTable("keys", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH)) {
         const char* rows[][2] = {
             {"Strg+Alt+C", "Leinwand vor mir zentrieren und Maus dorthin holen"},
             {"Strg+Alt+D", "Zwischen iRacing-Fenster und ganzem Bildschirm wechseln"},
             {"Strg+Alt+H", "Hände ein- und ausblenden (auch im Rennen)"},
+            {"Strg+Alt+L", "Lenkrad ausrichten: Umriss in der Brille ein- und ausblenden (nur im Auto)"},
             {"Strg+Alt+V", "Bild in der Brille zeigen oder Brille für andere Programme freigeben"},
         };
         for (const auto& row : rows) {
@@ -433,6 +530,7 @@ void App::draw() {
         const std::pair<const char*, void (App::*)()> tabs[] = {{"Menü in der Brille", &App::drawMenuTab},
                                                                 {"Hände", &App::drawHandsTab},
                                                                 {"Sensor", &App::drawSensorTab},
+                                                                {"Lenkrad", &App::drawWheelTab},
                                                                 {"Tasten und Hilfe", &App::drawHelpTab}};
         for (const auto& [name, function] : tabs) {
             if (!ImGui::BeginTabItem(name)) continue;
@@ -448,7 +546,7 @@ void App::draw() {
     ImGui::End();
 }
 
-void App::renderPreview() {
+void App::renderPreview(bool withWheel) {
     // Festes "Fenster" im Blickfeld eines gedachten, geradeaus schauenden Fahrers.
     HoloWindow view;
     view.pose.p = {0, -0.18f, -0.45f};
@@ -456,9 +554,24 @@ void App::renderPreview() {
     HandFrame frame = m_leap.sample(0);
     m_previewHands = frame.count;
     const Pose sensor = sensorPose(m_config.mount);
-    for (Hand& hand : frame.hands) hand = transformHand(sensor, hand);
+    const WheelPlacement& placement = m_config.wheel.cars[m_wheelCar];
+    const WheelView wheel{m_wheelCar, wheelPose(placement, 0), placement.sizePercent * 0.01f, 1};
+    if (withWheel) {  // näher heran
+        view.pose.p = wheel.pose.p;
+        view.halfSize = 0.25f;
+    }
+    for (Hand& hand : frame.hands) {
+        hand = transformHand(sensor, hand);
+        WheelGrip& grip = m_previewGrip[hand.left ? 0 : 1];
+        if (withWheel && placement.enabled) {
+            hand = grip.apply(hand, wheelShape(wheel.car), wheel.pose, wheel.scale, ImGui::GetIO().DeltaTime);
+        } else {
+            grip.reset();
+        }
+    }
     m_previewRenderer.render(m_context.Get(), {frame.hands, static_cast<size_t>(frame.count)}, view, {0, 0, 0},
-                             m_config.hands, 1.0f, m_preview.Get(), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, kPreviewSize);
+                             m_config.hands, 1.0f, m_preview.Get(), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, kPreviewSize,
+                             withWheel ? &wheel : nullptr);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -617,7 +730,8 @@ int App::run(HINSTANCE instance, bool startInTray) {
     wcscpy_s(m_tray.szTip, L"VR-Assistent");
     Shell_NotifyIconW(NIM_ADD, &m_tray);
 
-    const std::pair<int, UINT> keys[] = {{kHotkeyCenter, 'C'}, {kHotkeySource, 'D'}, {kHotkeyHands, 'H'}, {kHotkeyHeadset, 'V'}};
+    const std::pair<int, UINT> keys[] = {{kHotkeyCenter, 'C'}, {kHotkeySource, 'D'}, {kHotkeyHands, 'H'},
+                                         {kHotkeyHeadset, 'V'}, {kHotkeyWheel, 'L'}};
     for (const auto& [id, key] : keys) {
         if (!RegisterHotKey(m_window, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key)) {
             logLine("Tastenkürzel Strg+Alt+%c ist schon belegt", static_cast<char>(key));
@@ -625,6 +739,7 @@ int App::run(HINSTANCE instance, bool startInTray) {
     }
 
     m_config = loadConfig();
+    m_config.wheel.outline = false;
     m_autostart = autostartEnabled();
     m_layerInstall = layerInstallState();
     m_leap.setMountType(m_config.mount.type);

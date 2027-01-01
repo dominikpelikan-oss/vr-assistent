@@ -5,9 +5,19 @@
 
 #include "core/hand_mesh.h"
 #include "core/holo_window.h"
+#include "core/wheel.h"
 #include "win/common.h"
 
 namespace vra {
+
+// Lenkrad im selben Bild. Es verdeckt, was von den Händen dahinter liegt.
+struct WheelView {
+    int car = 0;
+    Pose pose;  // samt Lenkeinschlag
+    float scale = 1;
+    float opacity = 0;  // 0: unsichtbar, verdeckt nur. Das Lenkrad selbst zeichnet das Spiel.
+    float color[3] = {0.10f, 0.11f, 0.12f};  // linear
+};
 
 class HandRenderer {
 public:
@@ -18,10 +28,13 @@ public:
     // target: quadratische Textur mit einem sRGB-Format (Ausgabe mit vormultipliziertem Alpha).
     // Verändert den Zustand des Kontexts; Aufrufer im fremden Prozess müssen ihn sichern.
     bool render(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Vec3 eye,
-                const HandConfig& style, float alpha, ID3D11Texture2D* target, DXGI_FORMAT format, uint32_t size);
+                const HandConfig& style, float alpha, ID3D11Texture2D* target, DXGI_FORMAT format, uint32_t size,
+                const WheelView* wheel = nullptr);
 
 private:
     bool createTextures();
+    bool createWheels();
+    bool drawWheel(ID3D11DeviceContext* context, const WheelView& wheel, const Mat44& viewProjection, Vec3 eye);
     bool ensureTargets(DXGI_FORMAT format, uint32_t size);
 
     ComPtr<ID3D11Device> m_device;
@@ -31,11 +44,21 @@ private:
     ComPtr<ID3D11Buffer> m_vertices, m_indices, m_constants;
     ComPtr<ID3D11RasterizerState> m_rasterRight, m_rasterLeft;
     ComPtr<ID3D11DepthStencilState> m_depthState;
-    ComPtr<ID3D11BlendState> m_blend;
+    ComPtr<ID3D11BlendState> m_blend, m_blendOver;
     static constexpr UINT kTextures = 6;
     ComPtr<ID3D11ShaderResourceView> m_textures[kTextures];  // je Stoff Relief, dann je Stoff Farbe und Rauheit
     ComPtr<ID3D11SamplerState> m_sampler;
     UINT m_indexCount = 0;
+
+    struct Wheel {
+        ComPtr<ID3D11Buffer> vertices, indices;
+        UINT indexCount = 0;
+    };
+    Wheel m_wheels[kCars];
+    ComPtr<ID3D11VertexShader> m_wheelVs;
+    ComPtr<ID3D11PixelShader> m_wheelPs;
+    ComPtr<ID3D11InputLayout> m_wheelLayout;
+    ComPtr<ID3D11Buffer> m_wheelConstants;
 
     // Zwischenziel mit Kantenglättung
     ComPtr<ID3D11RenderTargetView> m_colorView;

@@ -1,8 +1,10 @@
 // Macht aus Sensordaten fertige OpenXR-Bildebenen (je Hand und Auge ein XrCompositionLayerQuad).
 #pragma once
 
+#include <optional>
 #include <vector>
 
+#include "core/grip.h"
 #include "core/hand_mesh.h"
 #include "core/holo_window.h"
 #include "win/hand_renderer.h"
@@ -10,6 +12,13 @@
 #include "win/xr_api.h"
 
 namespace vra {
+
+// Was die Layer über das Lenkrad im Spiel weiß.
+struct WheelInput {
+    int car = -1;  // -1: kein bekanntes Lenkrad, Hände erscheinen wie gemessen
+    float steering = 0;
+    XrSpace space = XR_NULL_HANDLE;  // Bezugsraum, in dem das Spiel sein Bild abgibt
+};
 
 class HandOverlay {
 public:
@@ -24,7 +33,7 @@ public:
     // Hängt die Ebenen für dieses Bild an. Bei einem Fehler wird nichts angehängt und die
     // Hände bleiben für diese Sitzung aus (failed()).
     void render(ID3D11DeviceContext* context, XrTime displayTime, LeapSource& leap, const Config& config,
-                std::vector<XrCompositionLayerQuad>& layers);
+                std::vector<XrCompositionLayerQuad>& layers, const WheelInput& input = {});
 
     bool failed() const { return m_failed; }
     int visibleHands() const { return m_visibleHands; }
@@ -33,10 +42,16 @@ private:
     struct Slot {
         Hand hand;             // zuletzt gesehene Hand im Raum
         float alpha = 0;       // weiches Ein- und Ausblenden
+        WheelGrip grip;
         HoloWindow window;
         Swapchain images[2];   // je Auge
     };
 
+    std::optional<WheelView> locateWheel(XrTime displayTime, const Config& config, const WheelInput& input);
+    // Zeichnet ein Fenster je Auge und hängt es als Ebene an.
+    bool submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Swapchain (&images)[2],
+                const Vec3 (&eyes)[2], const HandConfig& style, float alpha, const WheelView* wheel,
+                std::vector<XrCompositionLayerQuad>& layers);
     bool locate(XrTime displayTime, float predictionMs, Vec3 (&eyes)[2], Pose& headAtSample);
 
     const XrApi* m_api = nullptr;
@@ -46,6 +61,8 @@ private:
     XrSpace m_local = XR_NULL_HANDLE, m_view = XR_NULL_HANDLE;
     HandRenderer m_renderer;
     Slot m_slots[2];  // links, rechts
+    Swapchain m_outline[2];  // Umriss des Lenkrads beim Ausrichten
+    int m_loggedCar = -1;
     XrTime m_lastTime = 0;
     bool m_failed = false;
     int m_visibleHands = 0;

@@ -1,8 +1,9 @@
 // OpenXR-API-Layer: zeichnet im Rennen die Hände über das Bild von iRacing.
 //
 // Die Layer benutzt ausschließlich den offiziellen OpenXR-Mechanismus. Sie hängt in xrEndFrame
-// zusätzliche Bildebenen an und liest oder verändert keinerlei Daten des Spiels. In allen
-// anderen Programmen reicht sie jeden Aufruf unverändert durch.
+// zusätzliche Bildebenen an und verändert keinerlei Daten des Spiels. Auto und Lenkwinkel liest
+// sie aus der offiziellen Telemetrie. In allen anderen Programmen reicht sie jeden Aufruf
+// unverändert durch.
 
 #include <openxr/openxr_loader_negotiation.h>
 
@@ -16,6 +17,7 @@
 
 #include "win/hand_overlay.h"
 #include "win/layer_info.h"
+#include "win/telemetry_source.h"
 
 namespace vra {
 namespace {
@@ -80,7 +82,7 @@ public:
         m_quads.clear();
         if (m_contextState && !m_disabled && info && info->layerCount > 0) {
             withOwnState([&] {
-                if (guarded("Hände", [&] { render(info->displayTime); })) return;
+                if (guarded("Hände", [&] { render(*info); })) return;
                 m_quads.clear();
                 m_disabled = true;
                 publish(LayerState::Failed);
@@ -128,7 +130,7 @@ private:
         m_context1->SwapDeviceContextState(gameState.Get(), nullptr);
     }
 
-    void render(XrTime displayTime) {
+    void render(const XrFrameEndInfo& info) {
         Config config;
         {
             const std::lock_guard lock(m_mutex);
@@ -145,7 +147,12 @@ private:
             publish(LayerState::Running);
             logLine("Hände bereit (View-Konfiguration %d)", m_viewType);
         }
-        m_overlay.render(m_context.Get(), displayTime, m_leap, config, m_quads);
+        const CarState car = m_telemetry.read();
+        WheelInput wheel{car.driving ? car.car : -1, car.steering};
+        for (uint32_t i = 0; i < info.layerCount && wheel.space == XR_NULL_HANDLE; ++i) {
+            if (info.layers[i] && info.layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) wheel.space = info.layers[i]->space;
+        }
+        m_overlay.render(m_context.Get(), info.displayTime, m_leap, config, m_quads, wheel);
         if (m_overlay.failed()) {
             m_disabled = true;
             publish(LayerState::Failed);
@@ -153,6 +160,7 @@ private:
         if (g_status) {
             g_status->visibleHands = m_overlay.visibleHands();
             g_status->leapState = static_cast<int32_t>(m_leap.state());
+            g_status->car = wheel.car;
         }
     }
 
@@ -160,11 +168,16 @@ private:
         auto shaders = std::async(std::launch::async, HandRenderer::prepare);
         auto mesh = std::make_unique<HandMesh>(buildHandMesh());
         shaders.get();  // erst danach gilt das Modell als fertig, siehe render()
+        m_telemetry.refresh();
         uint64_t stamp = configTimestamp();
         std::unique_lock lock(m_mutex);
         m_mesh = std::move(mesh);
-        while (!m_wake.wait_for(lock, std::chrono::milliseconds(500), [this] { return m_stop; })) {
+        int ticks = 0;
+        // Beim Ausrichten des Lenkrads sollen Änderungen sofort zu sehen sein.
+        while (!m_wake.wait_for(lock, std::chrono::milliseconds(m_config.wheel.outline ? 50 : 500), [this] { return m_stop; })) {
+            const int wait = m_config.wheel.outline ? 10 : 1;
             lock.unlock();
+            if (++ticks % wait == 0) m_telemetry.refresh();
             const uint64_t current = configTimestamp();
             Config config;
             const bool changed = current != stamp;
@@ -189,6 +202,7 @@ private:
     ComPtr<ID3DDeviceContextState> m_contextState;
 
     LeapSource m_leap;
+    TelemetrySource m_telemetry;
     HandOverlay m_overlay;
     bool m_overlayReady = false;
     bool m_disabled = false;
@@ -246,6 +260,7 @@ void openStatus() {
     g_status->processId = GetCurrentProcessId();
     g_status->leapState = 0;
     g_status->visibleHands = 0;
+    g_status->car = -1;
     publish(LayerState::Loaded);
 }
 

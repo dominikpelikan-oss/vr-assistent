@@ -5,39 +5,14 @@
 #include <string>
 #include <vector>
 
+#include "core/grip.h"
+#include "test_hands.h"
 #include "win/hand_renderer.h"
 
 using namespace vra;
+using namespace vra::test;
 
 namespace {
-
-Hand curled(float fingers, float thumb) {
-    Hand h = bindHand();
-    for (int f = 0; f < kFingers; ++f) {
-        const Vec3 axis = f == 0 ? Vec3{0.2f, 0.9f, -0.3f} : Vec3{1, 0, 0};
-        float angle = 0;
-        Vec3 old = h.joints[f][1], fresh = old;
-        for (int j = 2; j < kFingerJoints; ++j) {
-            angle += f == 0 ? thumb : fingers;
-            const Vec3 bone = h.joints[f][j] - old;
-            old = h.joints[f][j];
-            fresh = fresh + rotate(axisAngle(axis, angle), bone);
-            h.joints[f][j] = fresh;
-        }
-    }
-    return h;
-}
-
-Hand mirrored(Hand h) {
-    h.left = !h.left;
-    for (auto& finger : h.joints)
-        for (Vec3& j : finger) j.x = -j.x;
-    h.palm.x = -h.palm.x;
-    h.palmNormal.x = -h.palmNormal.x;
-    h.wrist.x = -h.wrist.x;
-    h.elbow.x = -h.elbow.x;
-    return h;
-}
 
 bool save(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* source, int size, const std::string& path) {
     D3D11_TEXTURE2D_DESC desc;
@@ -153,6 +128,43 @@ int main(int argc, char** argv) {
         QueryPerformanceCounter(&end);
         std::printf("%-14s %6.0f ms samt Abholen\n", v.name, ms(start, end));
     }
-    std::printf("%zu Bilder geschrieben\n", std::size(views));
+    // Beide Hände am Lenkrad, so ungenau gemessen wie vom Sensor: links im Bild die Messung, dann
+    // der Griff, von der Seite, und so, wie es im Spiel bleibt (das Lenkrad zeichnet dort iRacing).
+    for (int car = 0; car < kCars; ++car) {
+        const Hand right = curled(-0.5f, -0.2f);
+        const Hand seen[2] = {handAtWheel(right, true, car, {0.02f, 0.01f, 0.03f}), handAtWheel(right, false, car, {-0.02f, 0.025f, 0.03f})};
+        struct Shot {
+            const char* name;
+            float steering, turn, distance, halfSize, opacity;
+            bool grip;
+        };
+        for (const Shot& shot : {Shot{"gemessen", 0, 0, 0.5f, 0.2f, 1, false}, Shot{"griff", 0, 0, 0.5f, 0.2f, 1, true},
+                                 Shot{"lenken", 0.9f, 0, 0.5f, 0.2f, 1, true}, Shot{"seite", 0, 1.1f, 0.5f, 0.2f, 1, true},
+                                 Shot{"hinten", 0, 2.7f, 0.5f, 0.2f, 1, true}, Shot{"spiel", 0, 0, 0.5f, 0.2f, 0, true}}) {
+            WheelPlacement placement;
+            placement.xMm = placement.yMm = 0;
+            placement.zMm = -1000 * shot.distance;
+            WheelView wheel{car, wheelPose(placement, shot.steering), 1, shot.opacity};
+            if (shot.turn != 0) wheel.pose.q = axisAngle({0, 1, 0}, shot.turn) * wheel.pose.q;
+            Hand hands[2];
+            for (int i = 0; i < 2; ++i) {
+                hands[i] = transformHand(wheel.pose, seen[i]);
+                WheelGrip grip;
+                for (int step = 0; shot.grip && step < 60; ++step) {
+                    hands[i] = transformHand(wheel.pose, seen[i]);
+                    hands[i] = grip.apply(hands[i], wheelShape(car), wheel.pose, 1, 1 / 90.0f);
+                }
+            }
+            HoloWindow window;
+            window.pose.p = {0, 0, -shot.distance};
+            window.halfSize = shot.halfSize;
+            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, &wheel) ||
+                !save(device.Get(), context.Get(), target.Get(), size, folder + "/lenkrad" + std::to_string(car) + "_" + shot.name + ".bmp")) {
+                std::printf("FEHLER: %s\n", shot.name);
+                return 3;
+            }
+        }
+    }
+    std::printf("Bilder geschrieben\n");
     return 0;
 }

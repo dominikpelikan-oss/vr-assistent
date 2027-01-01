@@ -28,6 +28,33 @@ Voraussetzungen: Windows 10 (ab Version 2004) oder 11, Pimax Play, die Ultraleap
 3. iRacing öffnen und die Brille aufsetzen. Das Menü steht vor dir. Strg+Alt+C holt Leinwand und Maus nach vorne.
 4. Unter **Sensor** angeben, wo der Sensor sitzt. Dann die Hände ans Lenkrad legen und die Regler verschieben, bis die virtuellen Hände passen. Tipp: Mit Strg+Alt+D den ganzen Bildschirm zeigen, dann lassen sich die Regler mit Brille bedienen.
 5. Unter **Hände** auf **Layer einrichten** klicken und die Windows-Rückfrage bestätigen. Ab dann erscheinen die Hände im Rennen.
+6. In iRacing unter **Options → Graphics** die Arme des Fahrers abschalten, sonst sind zwei Paar Hände zu sehen.
+
+## Lenkrad ausrichten
+
+Für den **BMW M4 GT3** und den **Dallara P217 (LMP2)** kennt das Programm die Form des Lenkrads. Greifst du zu, legen sich die Finger um den Griff, drehen sich mit dem Lenkrad mit, und alles hinter dem Lenkrad ist verdeckt. Welches Auto du fährst und wie weit das Lenkrad eingeschlagen ist, liest die Layer aus der offiziellen iRacing-Telemetrie.
+
+Wo das Lenkrad in deinem Blickfeld steht, verrät iRacing nicht. Das stellst du je Auto einmal ein:
+
+1. Ins Auto setzen und die Sicht wie gewohnt zentrieren.
+2. **Strg+Alt+L** drücken. Ein grüner Umriss des Lenkrads erscheint.
+3. Umriss verschieben, bis er auf dem Lenkrad im Spiel liegt. Strg+Alt gedrückt halten und dazu:
+
+   | Taste | Wirkung |
+   |---|---|
+   | Pfeiltasten | seitlich, hoch, tief |
+   | Bild auf / Bild ab | weiter weg / näher |
+   | Pos1 / Ende | Neigung |
+   | Plus / Minus | Größe |
+
+4. Lenkrad drehen: Der Umriss muss mitdrehen. Dann Strg+Alt+L drücken, fertig.
+
+Alle Werte stehen auch im Reiter **Lenkrad**, samt Vorschau. Gut zu wissen:
+
+- Dein echtes Lenkrad sollte höchstens etwa 9 cm neben dem virtuellen liegen, sonst greift die Hand nicht zu. Passt der Abstand nicht, in iRacing die Sitzposition verschieben.
+- Offene Hände und gestreckte Finger, etwa an der Schaltwippe, bleiben so, wie der Sensor sie misst.
+- Das BMW-Lenkrad ist nach einem Foto vermessen, das des P217 nach Bildern aus dem iRacing-Handbuch geschätzt. Kleine Abweichungen gleicht „Größe“ aus.
+- In allen anderen Autos erscheinen die Hände wie gemessen und liegen vor dem Lenkrad.
 
 ## Tasten
 
@@ -36,6 +63,7 @@ Voraussetzungen: Windows 10 (ab Version 2004) oder 11, Pimax Play, die Ultraleap
 | Strg+Alt+C | Leinwand vor mir zentrieren und Maus dorthin holen |
 | Strg+Alt+D | zwischen iRacing-Fenster und ganzem Bildschirm wechseln |
 | Strg+Alt+H | Hände ein- und ausblenden, auch im Rennen |
+| Strg+Alt+L | im Auto: Umriss zum Ausrichten des Lenkrads ein- und ausblenden |
 | Strg+Alt+V | Bild in der Brille zeigen oder Brille für andere Programme freigeben |
 
 ## Wenn etwas nicht klappt
@@ -48,7 +76,9 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 | Andere Laufzeit wird genannt (z. B. SteamVR) | in Pimax Play „Pimax OpenXR“ als Laufzeit wählen |
 | Hände erscheinen doppelt | unter „Hände“ auf „Flach“ umstellen |
 | Hände sind seitenverkehrt oder stehen auf dem Kopf | unter „Sensor“ „um 180° gedreht montiert“ umschalten |
-| Hände liegen immer vor dem Lenkrad | normal, die Layer kennt die Tiefe des Cockpits nicht; „Deckkraft“ senken hilft |
+| Hände liegen immer vor dem Lenkrad | Lenkrad ausrichten (siehe oben); in anderen Autos normal, „Deckkraft“ senken hilft |
+| Hand greift neben das Lenkrad oder Teile der Hand fehlen | Lenkrad neu ausrichten, danach die Sicht immer gleich zentrieren |
+| Zwei Paar Hände am Lenkrad | in iRacing unter Options → Graphics die Arme des Fahrers abschalten |
 | Hände flackern oder verschwinden im Rennen, obwohl der Status „aktiv“ meldet | in `Dokumente\iRacing\rendererDX11OpenXR.ini` den Wert `DepthLayerExtensionEnabled=0` setzen (Empfehlung von OpenKneeboard für Zusatzbilder) |
 | Keine Hände im Rennen | Status „Hände in iRacing“ lesen, Einzelheiten in `layer.log` (Reiter „Tasten und Hilfe“) |
 
@@ -70,13 +100,13 @@ ctest --test-dir build -C Release
 
 | Ordner | Inhalt |
 |---|---|
-| `src/core` | Mathematik, Handmodell, Sensorlage, Einstellungen (plattformunabhängig, unter Linux testbar) |
+| `src/core` | Mathematik, Handmodell, Lenkräder und Greifen, Telemetrie, Sensorlage, Einstellungen (plattformunabhängig, unter Linux testbar) |
 | `src/win` | Ultraleap-Anbindung, Direct3D-Renderer, OpenXR-Bausteine, genutzt von Programm und Layer |
 | `src/layer` | OpenXR-Layer für iRacing |
 | `src/app` | Programm: Menü-Sitzung, Fensteraufnahme, Oberfläche |
 | `tools` | erzeugt die Handschuh-Texturen (`res/glove_textures.bin`) aus den Materialscans |
 | `tests` | Kern-Tests sowie nachgebaute Laufzeit, Sensor und iRacing-Attrappe |
 
-`hand_preview <Ordner>` zeichnet die Handschuhe aus mehreren Blickwinkeln, ganz ohne Brille und Sensor.
+`hand_preview <Ordner>` zeichnet die Handschuhe aus mehreren Blickwinkeln und an beiden Lenkrädern, ganz ohne Brille und Sensor.
 
 `tests/e2e.py` spielt den ganzen Ablauf durch. Das Skript verändert Registry und Programmordner und gehört deshalb nur auf Wegwerf-Systeme. GitHub Actions führt es bei jedem Push aus und legt das fertige Programm als Artefakt `VR-Assistent` ab.

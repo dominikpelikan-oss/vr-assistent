@@ -1,20 +1,23 @@
 #include "core/holo_window.h"
 
+#include "core/hand_mesh.h"
+
 namespace vra {
 namespace {
 
 constexpr float kNear = 0.03f;
 constexpr float kFar = 3.0f;
 constexpr float kPointMargin = 0.014f;  // Fingerdicke rund um die Gelenkpunkte
-constexpr float kCuffLength = 0.055f;   // mit 35 mm Rand reicht das bis zum ausgeblendeten Ärmel
+constexpr float kArmMargin = 0.035f;
+constexpr float kArmLength = kSleeveEnd * 0.001f - kArmMargin;  // so weit ist der Ärmel zu sehen
 
 template <class Fn>
 void forEachPoint(const Hand& hand, Fn&& fn) {
     for (const auto& finger : hand.joints)
         for (const Vec3& p : finger) fn(p, kPointMargin);
     const Vec3 toElbow = normalizeOr(hand.elbow - hand.wrist, {0, 0, 1});
-    fn(hand.wrist, 0.035f);
-    fn(hand.wrist + toElbow * kCuffLength, 0.035f);
+    fn(hand.wrist, kArmMargin);
+    fn(hand.wrist + toElbow * kArmLength, kArmMargin);
 }
 
 }  // namespace
