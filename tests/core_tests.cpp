@@ -22,6 +22,7 @@
 #include "core/telemetry.h"
 #include "core/wheel.h"
 #include "core/wheel_finder.h"
+#include "core/zero_key.h"
 #include "depth_scene.h"
 #include "test_hands.h"
 
@@ -895,6 +896,45 @@ static void testPad() {
     CHECK(std::isfinite(odd.xMm + odd.yMm + odd.zMm + odd.tiltDeg + odd.leanDeg + odd.turnDeg));
 }
 
+static void testZeroKey() {
+    // Spielt Drücken und Loslassen ab (Zeiten in ms, immer abwechselnd) und notiert, was daraus wird.
+    const auto play = [](std::vector<int> times, int step = 1) {
+        ZeroKey zero;
+        std::string out;
+        size_t at = 0;
+        int begun = 0;
+        for (int ms = 0; ms < 1000; ++ms) {
+            if (at < times.size() && times[at] == ms) zero.event(at % 2 == 0, ms * 0.001), ++at;
+            if (ms % step) continue;
+            while (const auto change = zero.next(ms * 0.001)) {
+                if (change->down) begun = ms;
+                if (!change->down) CHECK(ms - begun >= 1000 * ZeroKey::kShortest - step - 1 || at > 2);
+                out += (change->key == 0 ? "0" : change->key == kPadDoubleZero ? "00" : "?") + std::string(change->down ? " " : "- ");
+            }
+        }
+        CHECK(!zero.busy());
+        return out;
+    };
+    for (const int step : {1, 10, 16}) {
+        CHECK(play({100, 180}, step) == "0 0- ");                      // gewöhnlicher Druck
+        CHECK(play({100, 120}, step) == "0 0- ");                      // ganz kurz angetippt
+        CHECK(play({100, 800}, step) == "0 0- ");                      // gehalten
+        CHECK(play({100, 108, 116, 124}, step) == "00 00- ");          // 00
+        CHECK(play({100, 108, 116, 700}, step) == "00 00- ");          // 00, deren zweite Null gehalten wird
+        CHECK(play({100, 116, 148, 164}, step) == "00 00- ");          // ein langsames Pad
+        CHECK(play({100, 160, 230, 300}, step) == "0 0- 0 0- ");       // schnell doppelt getippt
+        CHECK(play({100, 108, 116, 124, 300, 308, 316, 324}, step) == "00 00- 00 00- ");
+        CHECK(play({100, 108, 116, 124, 140, 220}, step) == "00 00- 0 0- ");
+    }
+    CHECK(play({}).empty());
+    // Ohne neues Drücken bewirkt Loslassen nichts, und Wiederholungen zählen nicht.
+    ZeroKey zero;
+    zero.event(false, 1);
+    CHECK(!zero.busy() && !zero.next(2));
+    for (int i = 0; i < 20; ++i) zero.event(true, 3 + i * 0.03);
+    CHECK(zero.next(4)->key == 0 && !zero.next(5) && zero.busy());
+}
+
 static void testPadFunctions() {
     // Nach jedem Schritt muss gelten: jede Funktion hat genau einen Weg zu iRacing, keine zwei denselben.
     const auto valid = [](const PadConfig& pad) {
@@ -907,7 +947,9 @@ static void testPadFunctions() {
             } else if (used && !b.signal) {
                 return false;
             }
-            if (b.signal == padOwnSignal(kPadNumLock) && (i != kPadNumLock || used)) return false;
+            for (const int own : {kPadNumLock, kPadBackspace}) {
+                if (b.signal == padOwnSignal(own) && (i != own || used)) return false;
+            }
             if (padNeedsBinding(b) && !seen.insert(b.signal).second) return false;
         }
         Config c;
@@ -956,6 +998,16 @@ static void testPadFunctions() {
     CHECK(valid(pad) && pad.buttons[kPadNumLock].signal == padOwnSignal(5) && pad.buttons[5].signal == 0);
     swapPad(pad, 5, kPadNumLock);
     CHECK(valid(pad) && !padReplaced(pad, 5) && !padReplaced(pad, kPadNumLock));
+    // Backspace löscht in iRacing Text und dient deshalb nie als Signal. Trägt 00 eine Funktion, schickt das Programm auch die 0.
+    for (const int key : {kPadBackspace, kPadDoubleZero}) {
+        PadConfig extra;
+        CHECK(placePad(extra, key, tc) && valid(extra) && padReplaced(extra, key) && padNeedsBinding(extra.buttons[key]));
+        CHECK(padReplaced(extra, 0) == (key == kPadDoubleZero) && extra.buttons[0].signal == padOwnSignal(0));
+        swapPad(extra, key, 5);
+        CHECK(valid(extra) && extra.buttons[5].label == "TC +" && !padUsed(extra, key) && !padReplaced(extra, key) && !padReplaced(extra, 0));
+        clearPad(extra, 5);
+        for (int k = 0; k < kPadKeys; ++k) CHECK(!padReplaced(extra, k));
+    }
     // Einstellungen aus 0.4.0 kennen noch keine Signale.
     const Config old = Config::parse("pad_7_label = Licht\npad_7_color = 2\n");
     CHECK(old.pad.buttons[7].label == "Licht" && !padReplaced(old.pad, 7) && valid(old.pad));
@@ -971,7 +1023,7 @@ static void testPadFunctions() {
         CHECK(placePad(full, i % kPadKeys, {"", names[static_cast<size_t>(i)].c_str(), "", 0, 0, 0}) && valid(full));
         // F13 und höher erst, wenn alle 16 Tasten vergeben sind.
         const bool high = std::any_of(std::begin(full.buttons), std::end(full.buttons), [](const PadButton& b) { return b.signal >= 0x7C && b.signal <= 0x87; });
-        CHECK(high == (i >= kPadKeys - 1));
+        CHECK(high == (i >= kPadNumLock));
     }
     const std::string before = [&] { Config c; c.pad = full; return c.serialize(); }();
     CHECK(!placePad(full, 3, limiter));
@@ -1247,6 +1299,7 @@ int main() {
     testKeyReach();
     testGrip();
     testPad();
+    testZeroKey();
     testPadFunctions();
     std::printf(g_failed ? "%d Prüfungen fehlgeschlagen\n" : "Alle Kern-Tests bestanden\n", g_failed);
     return g_failed ? EXIT_FAILURE : EXIT_SUCCESS;

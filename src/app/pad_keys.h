@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "core/pad.h"
+#include "core/zero_key.h"
 #include "win/common.h"
 #include "win/layer_info.h"
 
@@ -35,6 +36,9 @@ private:
 
     static LRESULT CALLBACK hook(int code, WPARAM wparam, LPARAM lparam);
     bool intercept(const KBDLLHOOKSTRUCT& event);
+    Key wanted(int index);
+    bool interceptZero(bool down);
+    void sendZero();
     void run(std::promise<DWORD> ready);
     void stop();
     void act(const Key& key, int index, bool down);
@@ -48,6 +52,8 @@ private:
     // Nur im eigenen Thread:
     std::array<Key, kPadKeys> m_held;     // womit die gerade gedrückten Tasten ersetzt wurden
     std::array<bool, kPadKeys> m_passed{};  // unverändert durchgelassen, das Loslassen folgt ebenso
+    ZeroKey m_zero;
+    UINT_PTR m_timer = 0;  // läuft, solange m_zero noch etwas zu melden hat
     HANDLE m_mapping = nullptr;
     LayerStatus* m_status = nullptr;
 };

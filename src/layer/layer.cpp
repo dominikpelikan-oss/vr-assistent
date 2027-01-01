@@ -359,7 +359,7 @@ private:
     // Beim Ausrichten erfährt das Programm, wo der Finger war, als eine Zifferntaste gedrückt wurde.
     void reportTaps(const PadPlacement& place, const Pose& game, uint32_t pressed) {
         if (!g_status || !pressed || (GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) return;
-        for (int key = 0; key < kPadEnter; ++key) {
+        for (int key = 1; key < kPadEnter; ++key) {  // ohne die 0, denn 00 sieht genauso aus
             if (!(pressed >> key & 1)) continue;
             const auto tip = m_overlay.pointingFinger(transform(game, padKeyPoint(place, key)));
             if (!tip) continue;

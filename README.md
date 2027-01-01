@@ -97,7 +97,7 @@ Mit **Herunterschalten** und **Hochschalten** unter der Vorschau im Reiter **Len
 
 ## Nummernpad als Buttonbox
 
-Das Bild des Nummernpads steht im Cockpit genau dort, wo das echte Pad liegt. Gedrückte Tasten leuchten auf, und deine Hände sind davor zu sehen.
+Das Bild des Nummernpads steht im Cockpit genau dort, wo das echte Pad liegt. Gedrückte Tasten leuchten auf, und deine Hände sind davor zu sehen. Die Tasten liegen wie auf dem Seenda-Pad mit 19 Tasten: oben rechts Backspace, darunter − und +, in der untersten Reihe 0, 00 und Punkt.
 
 ### Funktionen tauschen und hinzufügen
 
@@ -105,7 +105,7 @@ Alles im Reiter **Buttonbox**:
 
 - **Tauschen:** Funktion mit der Maus auf eine andere Taste ziehen. Sie nimmt ihre Wirkung mit, in iRacing musst du nichts ändern.
 - **Neu:** Taste anklicken oder auf dem Pad drücken, dann **Funktion wählen**. Lag dort schon eine, kommt sie in die Ablage. Name und Farbe kannst du jederzeit ändern.
-- **Ablage:** Platz für 10 Funktionen, die gerade keine Taste haben. Von dort ziehst du sie zurück auf das Pad.
+- **Ablage:** Platz für 9 Funktionen, die gerade keine Taste haben. Von dort ziehst du sie zurück auf das Pad.
 
 | Art | Was in iRacing zu tun ist |
 |---|---|
@@ -136,7 +136,9 @@ Am besten im stehenden Auto in der Box, denn die Tasten wirken dabei auch in iRa
 
 Ohne Sensor geht es mit denselben Tasten wie beim Lenkrad oder mit den Reglern im Reiter. Gut zu wissen:
 
-- Unterstützt wird das übliche Nummernpad mit 17 Tasten. Weicht der Tastenabstand ab, hilft „Größe“.
+- Weicht der Tastenabstand ab, hilft „Größe“.
+- **00** hat keinen eigenen Tastencode, sondern schickt zweimal schnell die 0. Am Tempo erkennt das Programm, welche Taste es war. Ob das mit deinem Pad klappt, siehst du im Reiter **Buttonbox**: 00 drücken, dann muss dort 00 ausgewählt sein. Liegt auf 00 eine Funktion, wirkt die 0 im Rennen etwa eine Zwanzigstelsekunde später. Ohne Funktion bleibt 00 eine doppelte 0.
+- **Backspace** ist für Windows dieselbe Taste wie die Rücktaste deiner Tastatur. Liegt eine Funktion darauf, lösen im Rennen beide sie aus.
 - Die Num-Lampe sollte an sein. Ist sie aus, hält Windows die Ziffern für Pfeiltasten.
 - Zahlen in iRacing besser mit der oberen Ziffernreihe tippen: Auf dem Pad kommt sonst die Taste der Funktion an.
 - Hat deine Tastatur selbst einen Nummernblock, leuchten die Tasten auch bei ihm auf. Ebenso meldet sich Enter bei beiden Enter-Tasten.

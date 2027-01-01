@@ -102,7 +102,7 @@ void visit(Config& c, Visitor&& v) {
     v("pad_values", c.pad.values);
     v("pad_reach", c.pad.reach);
     const char* const padNames[kPadKeys] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "comma", "enter",
-                                            "plus", "minus", "times", "divide", "numlock"};
+                                            "plus", "minus", "times", "divide", "numlock", "doublezero", "backspace"};
     for (int i = 0; i < kPadSlots; ++i) {
         const std::string name = "pad_" + (i < kPadKeys ? padNames[i] : "shelf" + std::to_string(i - kPadKeys + 1));
         v((name + "_label").c_str(), c.pad.buttons[i].label);

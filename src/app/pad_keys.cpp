@@ -8,6 +8,7 @@ namespace {
 
 PadKeys* g_padKeys = nullptr;
 constexpr UINT kKeyMessage = WM_APP + 1;      // wParam: Taste | gedrückt << 8, lParam: Signal | Befehl << 16
+constexpr UINT kZeroMessage = WM_APP + 2;
 constexpr ULONG_PTR kOwnMark = 0x56524131;    // kennzeichnet selbst erzeugte Tastendrücke
 
 void send(int signal, bool down) {
@@ -67,6 +68,7 @@ void PadKeys::run(std::promise<DWORD> ready) {
     g_padKeys = this;
     m_held = {};
     m_passed = {};
+    m_zero = {};
     // Windows wartet bei jedem Tastendruck auf diesen Thread, auch wenn iRacing den Prozessor auslastet.
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     MSG msg;
@@ -75,10 +77,13 @@ void PadKeys::run(std::promise<DWORD> ready) {
     if (!handle) logLine("Buttonbox: Tasten lassen sich nicht ersetzen (Fehler %lu)", GetLastError());
     ready.set_value(GetCurrentThreadId());
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == kZeroMessage || msg.message == WM_TIMER) sendZero();
         if (msg.message != kKeyMessage) continue;
         act({true, LOWORD(msg.lParam), HIWORD(msg.lParam)}, static_cast<int>(msg.wParam & 0xFF), (msg.wParam >> 8) != 0);
     }
     if (handle) UnhookWindowsHookEx(handle);
+    if (m_timer) KillTimer(nullptr, m_timer);
+    m_timer = 0;
     for (int i = 0; i < kPadKeys; ++i) {
         if (const Key& key = m_held[static_cast<size_t>(i)]; key.replace) act(key, i, false);
     }
@@ -99,6 +104,7 @@ bool PadKeys::intercept(const KBDLLHOOKSTRUCT& event) {
     if (event.dwExtraInfo == kOwnMark) return false;
     const int index = padKeyOf(event.vkCode, event.scanCode, event.flags & LLKHF_EXTENDED);
     if (index < 0) return false;
+    if (index == 0 && interceptZero(!(event.flags & LLKHF_UP))) return true;
     Key& held = m_held[static_cast<size_t>(index)];
     bool& passed = m_passed[static_cast<size_t>(index)];
     const auto post = [&](bool down) {
@@ -114,22 +120,54 @@ bool PadKeys::intercept(const KBDLLHOOKSTRUCT& event) {
     }
     if (held.replace) return true;  // Wiederholung, solange die Taste gehalten wird
     if (passed) return false;
-    Key wanted;
+    const Key key = wanted(index);
+    if (!key.replace) {
+        passed = true;
+        return false;
+    }
+    held = key;
+    post(true);
+    return true;
+}
+
+// Womit ein Druck in diesem Moment zu ersetzen ist.
+PadKeys::Key PadKeys::wanted(int index) {
+    Key key;
     DWORD simulation = 0, foreground = 0;
     {
         const std::lock_guard lock(m_mutex);
-        wanted = m_table.keys[static_cast<size_t>(index)];
+        key = m_table.keys[static_cast<size_t>(index)];
         simulation = m_table.simulation;
     }
     GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
     // Strg und Alt gehören zu den Tastenkürzeln.
-    if (!wanted.replace || foreground != simulation || (GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) {
-        passed = true;
-        return false;
-    }
-    held = wanted;
-    post(true);
+    if (foreground != simulation || (GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) return {};
+    return key;
+}
+
+// 0 und 00 kommen beide als 0 an. Auseinanderhalten muss das Programm sie nur, wenn 00 eine Funktion trägt.
+bool PadKeys::interceptZero(bool down) {
+    if (!m_zero.busy() && (!down || m_passed[0] || !wanted(kPadDoubleZero).replace)) return false;
+    m_zero.event(down, clockSeconds());
+    PostThreadMessageW(GetCurrentThreadId(), kZeroMessage, 0, 0);
     return true;
+}
+
+void PadKeys::sendZero() {
+    while (const auto change = m_zero.next(clockSeconds())) {
+        Key& held = m_held[static_cast<size_t>(change->key)];
+        if (change->down) {
+            const std::lock_guard lock(m_mutex);
+            held = m_table.keys[static_cast<size_t>(change->key)];
+        }
+        act(held, change->key, change->down);
+        if (!change->down) held = {};
+    }
+    if (m_zero.busy() && !m_timer) m_timer = SetTimer(nullptr, 0, USER_TIMER_MINIMUM, nullptr);
+    if (!m_zero.busy() && m_timer) {
+        KillTimer(nullptr, m_timer);
+        m_timer = 0;
+    }
 }
 
 void PadKeys::act(const Key& key, int index, bool down) {

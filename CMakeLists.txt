@@ -33,7 +33,8 @@ add_library(core STATIC
     src/core/pad.cpp
     src/core/shadow.cpp
     src/core/telemetry.cpp
-    src/core/wheel.cpp)
+    src/core/wheel.cpp
+    src/core/zero_key.cpp)
 target_include_directories(core PUBLIC src)
 
 enable_testing()

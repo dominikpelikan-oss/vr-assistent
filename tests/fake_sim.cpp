@@ -63,7 +63,15 @@ static LRESULT CALLBACK listen(HWND window, UINT message, WPARAM wparam, LPARAM 
     return DefWindowProcW(window, message, wparam, lparam);
 }
 
+// Die Taste "00" schickt wie ein echtes Nummernpad zweimal kurz die 0, gleich wie lange sie gehalten wird.
 static void press(const char* key, bool down) {
+    if (!std::strcmp(key, "00")) {
+        for (int i = 0; i < 4 && down; ++i) {
+            press("96", i % 2 == 0);
+            for (const double until = clockSeconds() + 0.006; clockSeconds() < until;) {}
+        }
+        return;
+    }
     const BYTE code = static_cast<BYTE>(std::atoi(key));
     keybd_event(code, static_cast<BYTE>(MapVirtualKeyW(code, MAPVK_VK_TO_VSC)), down ? 0 : KEYEVENTF_KEYUP, 0);
 }

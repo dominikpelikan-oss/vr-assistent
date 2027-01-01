@@ -224,7 +224,8 @@ if wanted("buttonbox"):
 
 if wanted("tausch"):
     print("Getauschte und neue Funktionen")
-    # 4 und 5 getauscht, auf 8 die Werkstaste F3, auf 1 ein Boxenbefehl, 2 wie aufgedruckt.
+    # 4 und 5 getauscht, auf 8 die Werkstaste F3, auf 1 ein Boxenbefehl, 2 wie aufgedruckt. Auf 00 liegt eine
+    # Funktion, die das Signal einer freien Taste bekommt (/), daneben muss die 0 eine 0 bleiben.
     configure(config + """pad_enabled = 1
 pad_size_percent = 200
 pad_4_label = ABS
@@ -237,14 +238,15 @@ pad_8_signal = 114
 pad_1_label = Reifen links
 pad_1_command = 5
 pad_2_label = Licht
+pad_doublezero_label = Funk
 """)
     app = start(build / "bin" / "VR-Assistent.exe", "--tray", MOCK_NAME="tausch_app")
     check(wait_for(lambda: "gestartet" in read(app_data / "app.log"), 20), "Programm läuft im Infobereich")
-    code, text, frames, hands, bad = simulate("tausch", frames=150, shots="50,64", SIM_LOADING_MS="4000", SIM_CAR="bmwm4gt3",
-                                              SIM_KEYS="101,100,104,97,98")
+    code, text, frames, hands, bad = simulate("tausch", frames=182, shots="50,64", SIM_LOADING_MS="4000", SIM_CAR="bmwm4gt3",
+                                              SIM_KEYS="101,100,104,97,98,00,96")
     received = dict(line.split(":", 1) for line in text.splitlines() if ":" in line)
-    print("          gedrückt: 5 4 8 1 2, angekommen:", received)
-    expected = "100 100- 101 101- 114 114- 98 98-"
+    print("          gedrückt: 5 4 8 1 2 00 0, angekommen:", received)
+    expected = "100 100- 101 101- 114 114- 98 98- 111 111- 96 96-"
     check(received.get("Nachrichten", "").split() == expected.split(), "iRacing bekommt die Tasten der getauschten Funktionen")
     if not wine:  # Wine reicht Rohdaten weiter, bevor ein Programm die Taste ersetzen kann
         check(received.get("Rohdaten", "").split() == expected.split(), "auch in den Rohdaten der Tastatur")

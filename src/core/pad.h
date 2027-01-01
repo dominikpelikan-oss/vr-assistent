@@ -22,7 +22,8 @@ struct PadKey {
 };
 // Reihenfolge wie PadConfig::buttons.
 std::span<const PadKey, kPadKeys> padKeys();
-constexpr int kPadComma = 10, kPadEnter = 11, kPadPlus = 12, kPadMinus = 13, kPadTimes = 14, kPadDivide = 15, kPadNumLock = 16;
+constexpr int kPadComma = 10, kPadEnter = 11, kPadPlus = 12, kPadMinus = 13, kPadTimes = 14, kPadDivide = 15, kPadNumLock = 16,
+              kPadDoubleZero = 17, kPadBackspace = 18;
 
 constexpr float kPadPitch = 19.05f;  // genormter Tastenabstand in mm
 constexpr float kPadMargin = 7;      // Rand des Gehäuses
@@ -105,7 +106,7 @@ void swapPad(PadConfig& pad, int a, int b);
 bool placePad(PadConfig& pad, int slot, const PadFunction& function);
 void clearPad(PadConfig& pad, int slot);
 
-// Windows-Tastencode der echten Taste (bei eingeschalteter Num-Lampe).
+// Windows-Tastencode der echten Taste (bei eingeschalteter Num-Lampe). 0: 00 hat keinen, siehe zero_key.h.
 int padOwnSignal(int key);
 
 }  // namespace vra

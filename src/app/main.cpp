@@ -190,6 +190,9 @@ private:
     std::optional<PadConfig> m_padDrawn;
     int m_padSlot = 7;  // im Reiter "Buttonbox" gewählte Taste oder Platz in der Ablage
     uint32_t m_padPressed = 0;
+    ZeroKey m_zero;           // hält 0 und 00 auseinander, solange der Reiter offen ist
+    uint32_t m_zeroPressed = 0;
+    int m_padFrame = 0;
     bool m_padFull = false;     // Hinweis: Ablage ist voll
     bool m_padNaming = false;   // neue Funktion: Cursor ins Namensfeld setzen
     bool m_padCatching = false; // wartet auf die Taste, die in iRacing schon belegt ist
@@ -1080,7 +1083,17 @@ void App::dragPad(int slot) {
 
 void App::drawPadKeys() {
     // Ein Druck auf dem Pad wählt die Taste aus, außer beim Schreiben.
-    const uint32_t keys = GetForegroundWindow() == m_window ? pressedPadKeys() : 0, fresh = keys & ~m_padPressed;
+    const bool front = GetForegroundWindow() == m_window;
+    if (!front || m_padFrame + 1 != ImGui::GetFrameCount()) {
+        m_zero = {};
+        m_zeroPressed = 0;
+    }
+    m_padFrame = ImGui::GetFrameCount();
+    while (const auto change = m_zero.next(GetTickCount() * 0.001)) {
+        const uint32_t bit = 1u << change->key;
+        m_zeroPressed = change->down ? m_zeroPressed | bit : m_zeroPressed & ~bit;
+    }
+    const uint32_t keys = front ? (pressedPadKeys() & ~1u) | m_zeroPressed : 0, fresh = keys & ~m_padPressed;
     m_padPressed = keys;
     for (int i = 0; i < kPadKeys && fresh && !ImGui::GetIO().WantTextInput && !m_padCatching; ++i) {
         if (fresh >> i & 1) m_padSlot = i;
@@ -1112,7 +1125,7 @@ void App::drawPadKeys() {
 // Übernimmt die nächste gedrückte Taste als Signal der gewählten Funktion.
 void App::catchSignal() {
     if (GetForegroundWindow() != m_window) return;
-    for (int key = VK_BACK; key < 0xFF; ++key) {
+    for (int key = VK_TAB; key < 0xFF; ++key) {
         const bool modifier = (key >= VK_SHIFT && key <= VK_MENU) || (key >= VK_LSHIFT && key <= VK_RMENU) || key == VK_LWIN || key == VK_RWIN;
         if (modifier || !(GetAsyncKeyState(key) & 0x8000)) continue;
         if (key == VK_ESCAPE) {
@@ -1251,6 +1264,9 @@ void App::drawPadFunction() {
         } else {
             ImGui::SetItemTooltip("Ist die Funktion in iRacing schon mit einer Taste der Tastatur belegt?\nDann hier klicken und diese Taste drücken.");
         }
+    }
+    if (m_padSlot == kPadBackspace && padUsed(pad, m_padSlot)) {
+        ImGui::TextWrapped("Im Rennen löst auch die Rücktaste deiner Tastatur diese Funktion aus, zum Beispiel beim Schreiben im Chat.");
     }
     ImGui::PopID();
 }
@@ -1558,6 +1574,13 @@ LRESULT App::handle(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
             }
             return 0;
         case WM_HOTKEY: hotkey(static_cast<int>(wparam)); return 0;
+        case WM_KEYDOWN:
+        case WM_KEYUP:
+            if (padKeyOf(static_cast<DWORD>(wparam), HIWORD(lparam) & 0xFF, HIWORD(lparam) & KF_EXTENDED) == 0) {
+                // Es zählt, wann gedrückt wurde, nicht wann das Fenster dazu kommt.
+                m_zero.event(message == WM_KEYDOWN, static_cast<DWORD>(GetMessageTime()) * 0.001);
+            }
+            break;
         case WM_CLOSE:  // Schließen legt das Programm in den Infobereich
             ShowWindow(window, SW_HIDE);
             return 0;

@@ -91,8 +91,8 @@ struct WheelConfig {
     bool steeringReversed = false; // iRacing zählt den Lenkwinkel andersherum als erwartet
 };
 
-constexpr int kPadKeys = 17;
-constexpr int kPadShelf = 10;  // Ablage für Funktionen ohne Taste
+constexpr int kPadKeys = 19;
+constexpr int kPadShelf = 9;  // Ablage für Funktionen ohne Taste
 constexpr int kPadSlots = kPadKeys + kPadShelf;
 constexpr int kPadColors = 7;  // siehe pad_image.cpp
 constexpr int kPadLabelBytes = 40;
@@ -113,7 +113,7 @@ struct PadButton {
     int value = 0;    // Wert aus dem Auto, der auf der Taste steht, siehe PadValue in pad.h; 0 = keiner
 };
 
-// Externes Nummernpad als Buttonbox. Reihenfolge der Tasten: 0 bis 9, Komma, Enter, +, -, *, /, Num,
+// Externes Nummernpad als Buttonbox. Reihenfolge der Tasten: 0 bis 9, Komma, Enter, +, -, *, /, Num, 00, Backspace,
 // danach die Ablage.
 struct PadConfig {
     PadConfig();

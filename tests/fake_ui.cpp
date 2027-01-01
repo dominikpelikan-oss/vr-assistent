@@ -96,7 +96,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     const HWND window = CreateWindowW(wc.lpszClassName, L"iRacing", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 900, 560,
                                       nullptr, nullptr, instance, nullptr);
     SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-    SetTimer(window, kQuitTimer, 120'000, nullptr);  // beendet sich zur Sicherheit selbst
+    SetTimer(window, kQuitTimer, 400'000, nullptr);  // beendet sich zur Sicherheit selbst, aber erst lange nach dem Gesamttest
     SetTimer(window, kMouseTimer, 200, nullptr);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
