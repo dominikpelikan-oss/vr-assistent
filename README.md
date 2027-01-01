@@ -4,7 +4,7 @@ Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine H�
 
 - **Hauptmenü:** Sobald iRacing offen ist, erscheint sein Fenster als Leinwand in der Brille. Bedient wird es mit der normalen Maus, der Mauszeiger ist im Bild zu sehen.
 - **Rennen:** Startet die Simulation, gibt das Programm die Brille frei. iRacing lädt dann eine kleine OpenXR-Layer, die den Sensor selbst ausliest und die Hände zeichnet. Garage, Optionen und Replay zeigt iRacing ohnehin selbst in der Brille.
-- **Buttonbox:** Auf Wunsch erscheint dein externes Nummernpad im Cockpit, mit eigener Beschriftung und Farbe je Taste.
+- **Buttonbox:** Auf Wunsch erscheint dein externes Nummernpad im Cockpit. Funktionen lassen sich per Maus tauschen, neue kommen aus einer Liste oder von dir.
 - **Danach:** Nach dem Rennen kommt das Hauptmenü von allein zurück in die Brille. Dafür bleibt das Programm im Infobereich, greift im Rennen aber weder auf Brille noch Sensor zu.
 
 ## Stand der Erprobung
@@ -61,9 +61,28 @@ Alle Werte stehen auch im Reiter **Lenkrad**, samt Vorschau. Gut zu wissen:
 
 Das Bild des Nummernpads steht im Cockpit genau dort, wo das echte Pad liegt. Gedrückte Tasten leuchten auf, und deine Hände sind davor zu sehen.
 
-**Beschriften:** Im Reiter **Buttonbox** eine Taste anklicken oder auf dem Pad drücken, dann Text und Farbe wählen. Was die Taste auslöst, legst du wie bei jeder Tastatur in iRacing unter **Options → Controls** fest.
+### Funktionen tauschen und hinzufügen
 
-**Ausrichten:** am besten im stehenden Auto in der Box, denn die Tasten wirken dabei auch in iRacing.
+Alles im Reiter **Buttonbox**:
+
+- **Tauschen:** Funktion mit der Maus auf eine andere Taste ziehen. Sie nimmt ihre Wirkung mit, in iRacing musst du nichts ändern.
+- **Neu:** Taste anklicken oder auf dem Pad drücken, dann **Funktion wählen**. Lag dort schon eine, kommt sie in die Ablage. Name und Farbe kannst du jederzeit ändern.
+- **Ablage:** Platz für 10 Funktionen, die gerade keine Taste haben. Von dort ziehst du sie zurück auf das Pad.
+
+| Art | Was in iRacing zu tun ist |
+|---|---|
+| **Boxenstopp:** Tanken, 5 Liter mehr oder weniger, Reifen, Scheibe, Fast Repair | nichts, wirkt sofort, sobald du im Auto sitzt |
+| **Anzeigen und Auto:** schwarze Kästen F1 bis F10, Auswahl darin, Starter, Zündung | nichts, solange du die Werkstasten von iRacing nicht geändert hast |
+| **Chat-Makros 1 bis 15** | nur den Text der Makros eingeben |
+| **Pit Limiter, TC, ABS, Bremsbalance und Ähnliches, eigene Funktionen** | einmal festlegen: im Auto **Options → Controls** öffnen, Funktion anklicken, Taste auf dem Pad drücken |
+
+Ist eine Funktion in iRacing schon mit einer Taste der Tastatur belegt, klicke auf **Vorhandene iRacing-Taste** und drücke diese Taste.
+
+So funktioniert es: Jede Funktion hat eine eigene Taste, die iRacing dafür bekommt. Liegt sie woanders, ersetzt der VR-Assistent im Rennen die gedrückte Taste durch diese. Deshalb muss er laufen (Symbol im Infobereich). Er greift nur ein, wenn iRacing im Vordergrund ist und die Taste ersetzt werden muss. Aus einem Druck wird immer genau ein Druck, und nichts wird aufgezeichnet.
+
+### Ausrichten
+
+Am besten im stehenden Auto in der Box, denn die Tasten wirken dabei auch in iRacing.
 
 1. **Strg+Alt+B** drücken. Die Buttonbox bekommt einen grünen Rand.
 2. Auf dem echten Pad mit dem Zeigefinger **7, 9, 3, 1 und 5** drücken und dabei hinsehen, damit der Sensor die Hand sieht. Der erste Druck holt das Bild unter den Finger, jeder weitere richtet es genauer aus. Liegt eine Taste daneben, einfach noch einmal drücken.
@@ -73,6 +92,7 @@ Ohne Sensor geht es mit denselben Tasten wie beim Lenkrad oder mit den Reglern i
 
 - Unterstützt wird das übliche Nummernpad mit 17 Tasten. Weicht der Tastenabstand ab, hilft „Größe“.
 - Die Num-Lampe sollte an sein. Ist sie aus, hält Windows die Ziffern für Pfeiltasten.
+- Zahlen in iRacing besser mit der oberen Ziffernreihe tippen: Auf dem Pad kommt sonst die Taste der Funktion an.
 - Hat deine Tastatur selbst einen Nummernblock, leuchten die Tasten auch bei ihm auf. Ebenso meldet sich Enter bei beiden Enter-Tasten.
 
 ## Tasten
@@ -99,6 +119,7 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 | Hände sind seitenverkehrt oder stehen auf dem Kopf | unter „Sensor“ „um 180° gedreht montiert“ umschalten |
 | Hände liegen immer vor dem Lenkrad | Lenkrad ausrichten (siehe oben); in anderen Autos normal, „Deckkraft“ senken hilft |
 | Hand greift neben das Lenkrad oder Teile der Hand fehlen | Lenkrad neu ausrichten, danach die Sicht immer gleich zentrieren |
+| Getauschte oder neue Funktionen wirken nicht | Läuft der VR-Assistent? iRacing und er müssen mit denselben Rechten laufen, also beide nicht „als Administrator“. |
 | Buttonbox ist nicht zu sehen | im Reiter „Buttonbox“ einschalten, dann rechts unten neben dem Lenkrad suchen oder neu ausrichten |
 | Zwei Paar Hände am Lenkrad | in iRacing unter Options → Graphics die Arme des Fahrers abschalten |
 | Hände flackern oder verschwinden im Rennen, obwohl der Status „aktiv“ meldet | in `Dokumente\iRacing\rendererDX11OpenXR.ini` den Wert `DepthLayerExtensionEnabled=0` setzen (Empfehlung von OpenKneeboard für Zusatzbilder) |

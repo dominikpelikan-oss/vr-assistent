@@ -773,21 +773,22 @@ void App::drawPadFunction() {
             catchSignal();
         } else if (ImGui::Button("Vorhandene iRacing-Taste ...")) {
             m_padCatching = true;
+        } else {
+            ImGui::SetItemTooltip("Ist die Funktion in iRacing schon mit einer Taste der Tastatur belegt?\nDann hier klicken und diese Taste drücken.");
         }
-        ImGui::SetItemTooltip("Ist die Funktion in iRacing schon mit einer Taste der Tastatur belegt?\nDann hier klicken und diese Taste drücken.");
     }
     ImGui::PopID();
 }
 
 void App::drawPadShelf() {
-    ImGui::Spacing();
-    ImGui::TextDisabled("Ablage für Funktionen ohne Taste");
-    const float gap = ImGui::GetStyle().ItemSpacing.x * 0.5f, width = (ImGui::GetContentRegionAvail().x - gap) / 2;
-    const ImVec2 size{width, ImGui::GetFrameHeight()};
+    ImGui::TextDisabled("Ablage für Funktionen ohne Taste:");
+    constexpr int kColumns = 5;
+    const float gap = ImGui::GetStyle().ItemSpacing.x * 0.5f;
+    const ImVec2 size{(ImGui::GetContentRegionAvail().x - gap * (kColumns - 1)) / kColumns, ImGui::GetFrameHeight()};
     ImDrawList* const paint = ImGui::GetWindowDrawList();
     for (int slot = kPadKeys; slot < kPadSlots; ++slot) {
         const PadButton& button = m_config.pad.buttons[slot];
-        if ((slot - kPadKeys) % 2) ImGui::SameLine(0, gap);
+        if ((slot - kPadKeys) % kColumns) ImGui::SameLine(0, gap);
         ImGui::PushID(slot);
         ImGui::InvisibleButton("platz", size);
         const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -815,10 +816,10 @@ void App::drawPadTab() {
     if (updatePadImage()) {
         drawPadKeys();
         ImGui::SameLine(0, ImGui::GetFontSize());
-        ImGui::BeginChild("funktion", {0, ImGui::GetItemRectSize().y});
+        ImGui::BeginGroup();
         drawPadFunction();
+        ImGui::EndGroup();
         drawPadShelf();
-        ImGui::EndChild();
     }
     ImGui::TextDisabled("Getauschte und neue Funktionen wirken, solange der VR-Assistent läuft.");
     drawPadAlign();
@@ -1001,6 +1002,7 @@ void App::setupStyle() {
     style.ScaleAllSizes(scale);
     style.FontScaleDpi = scale;
     style.FrameRounding = style.GrabRounding = 4 * scale;
+    style.Colors[ImGuiCol_PopupBg].w = 1;
     style.WindowPadding = {14 * scale, 12 * scale};
     style.FramePadding = {8 * scale, 5 * scale};
     style.ItemSpacing = {8 * scale, 7 * scale};
