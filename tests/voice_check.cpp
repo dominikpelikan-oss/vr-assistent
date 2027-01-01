@@ -43,14 +43,19 @@ int check(const std::string& folder, LANGID language, const std::vector<std::str
         const bool known = i < spoken.size();
         const std::string& text = known ? spoken[i] : foreign[i - spoken.size()];
         const std::wstring file = widen(folder + "\\satz.wav");
-        const bool written = hasVoice && voice.saveTo(text, file.c_str());
-        const auto problem = engine.open(phrases, numbers, "", language, written ? file.c_str() : nullptr);
+        engine.close();  // gibt die vorige Tondatei frei
+        const HRESULT written = hasVoice ? voice.saveTo(text, file.c_str()) : S_OK;
+        if (FAILED(written)) {
+            std::printf("FEHLER: Tondatei nicht geschrieben: 0x%08lX\n", written);
+            return 1;
+        }
+        const auto problem = engine.open(phrases, numbers, "", language, hasVoice ? file.c_str() : nullptr);
         if (problem == SpeechEngine::Problem::NoLanguage || !hasVoice) {
             std::printf("Sprache fehlt (Erkennung %s, Stimme %s)\n", problem == SpeechEngine::Problem::NoLanguage ? "nein" : "ja", hasVoice ? "ja" : "nein");
             return 5;
         }
-        if (problem != SpeechEngine::Problem::None || !written) {
-            std::printf("FEHLER: 0x%08lX\n", engine.error());
+        if (problem != SpeechEngine::Problem::None) {
+            std::printf("FEHLER: Erkennung startet nicht (%d): 0x%08lX, siehe sprache.log\n", static_cast<int>(problem), engine.error());
             return 1;
         }
         const Heard heard = hear(engine);

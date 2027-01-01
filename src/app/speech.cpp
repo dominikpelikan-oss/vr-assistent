@@ -219,12 +219,16 @@ void SpeechVoice::hush() {
     if (m_voice) m_voice->Speak(nullptr, SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr);
 }
 
-bool SpeechVoice::saveTo(const std::string& text, const wchar_t* file) {
+HRESULT SpeechVoice::saveTo(const std::string& text, const wchar_t* file) {
+    if (!m_voice) return E_UNEXPECTED;
     WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0};
     ComPtr<ISpStream> stream;
-    return m_voice && SUCCEEDED(CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&stream))) &&
-           SUCCEEDED(stream->BindToFile(file, SPFM_CREATE_ALWAYS, &SPDFID_WaveFormatEx, &format, 0)) && SUCCEEDED(m_voice->SetOutput(stream.Get(), TRUE)) &&
-           SUCCEEDED(m_voice->Speak(widen(text).c_str(), SPF_IS_NOT_XML, nullptr)) && SUCCEEDED(stream->Close()) && SUCCEEDED(m_voice->SetOutput(nullptr, TRUE));
+    HRESULT hr = CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&stream));
+    if (SUCCEEDED(hr)) hr = stream->BindToFile(file, SPFM_CREATE_ALWAYS, &SPDFID_WaveFormatEx, &format, 0);
+    if (SUCCEEDED(hr)) hr = m_voice->SetOutput(stream.Get(), TRUE);
+    if (SUCCEEDED(hr)) hr = m_voice->Speak(widen(text).c_str(), SPF_IS_NOT_XML, nullptr);
+    if (SUCCEEDED(hr)) hr = stream->Close();
+    return hr;
 }
 
 }  // namespace vra

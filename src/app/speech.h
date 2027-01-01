@@ -57,7 +57,7 @@ public:
     bool open(LANGID language = kGerman);  // false: Windows hat keine Stimme in dieser Sprache
     void say(const std::string& text, int volume);  // kehrt sofort zurück
     void hush();
-    bool saveTo(const std::string& text, const wchar_t* file);  // für Tests
+    HRESULT saveTo(const std::string& text, const wchar_t* file);  // für Tests, danach spricht sie nicht mehr laut
 
 private:
     ComPtr<ISpVoice> m_voice;

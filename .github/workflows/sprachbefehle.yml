@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: sprachbefehle
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   deutsch:
     runs-on: windows-latest
@@ -19,6 +19,8 @@ jobs:
         run: |
           cmake -S . -B build -A x64
           cmake --build build --config Release --parallel --target voice_check
+      - name: Gegenprobe auf Englisch, das ist schon da
+        run: build/tests/voice_check.exe . englisch
       - name: Deutsches Sprachpaket
         shell: pwsh
         run: |
