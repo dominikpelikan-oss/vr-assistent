@@ -142,7 +142,16 @@ int main(int argc, char** argv) {
     info.enabledExtensionCount = withDepth ? 2 : 1;
     info.enabledExtensionNames = extensions;
     XrInstance instance;
-    REQUIRE_XR(xrCreateInstance(&info, &instance));
+    // Wie iRacing: erst nur nachsehen, ob es eine Brille gibt, dann mit einer neuen Instanz beginnen. Der Loader entlädt
+    // die Layer dazwischen.
+    for (int probe = 0; probe < 2; ++probe) {
+        XrSystemGetInfo wanted{XR_TYPE_SYSTEM_GET_INFO};
+        wanted.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+        XrSystemId found;
+        REQUIRE_XR(xrCreateInstance(&info, &instance));
+        REQUIRE_XR(xrGetSystem(instance, &wanted, &found));
+        if (!probe) REQUIRE_XR(xrDestroyInstance(instance));
+    }
     XrApi api;
     EXPECT(api.load(instance, xrGetInstanceProcAddr), "Funktionen fehlen");
 

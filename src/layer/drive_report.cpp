@@ -33,36 +33,25 @@ void DriveReport::write(std::string_view text) {
     m_written += text.size() + 1;
 }
 
-std::string describeInstance(XrInstance instance, PFN_xrGetInstanceProcAddr next, const XrInstanceCreateInfo& info) {
+std::string describeGame(const XrInstanceCreateInfo& info) {
     std::string out = formatted("Spiel: %s, Engine %s, OpenXR %u.%u\n", info.applicationInfo.applicationName, info.applicationInfo.engineName,
                                 XR_VERSION_MAJOR(info.applicationInfo.apiVersion), XR_VERSION_MINOR(info.applicationInfo.apiVersion));
-    PFN_xrVoidFunction function = nullptr;
-    if (XR_SUCCEEDED(next(instance, "xrGetInstanceProperties", &function)) && function) {
-        XrInstanceProperties p{XR_TYPE_INSTANCE_PROPERTIES};
-        if (XR_SUCCEEDED(reinterpret_cast<PFN_xrGetInstanceProperties>(function)(instance, &p))) {
-            out += formatted("Laufzeit: %s %u.%u.%u\n", p.runtimeName, XR_VERSION_MAJOR(p.runtimeVersion), XR_VERSION_MINOR(p.runtimeVersion),
-                             XR_VERSION_PATCH(p.runtimeVersion));
-        }
-    }
     out += "Vom Spiel benutzte Erweiterungen:";
     for (uint32_t i = 0; i < info.enabledExtensionCount; ++i) out += std::string(" ") + info.enabledExtensionNames[i];
-    out += "\nAndere Layer:";
+    out += "\nVom Spiel verlangte Layer:";
     for (uint32_t i = 0; i < info.enabledApiLayerCount; ++i) out += std::string(" ") + info.enabledApiLayerNames[i];
-    out += "\nAngebotene Erweiterungen:";
-    function = nullptr;
-    if (XR_SUCCEEDED(next(instance, "xrEnumerateInstanceExtensionProperties", &function)) && function) {
-        const auto enumerate = reinterpret_cast<PFN_xrEnumerateInstanceExtensionProperties>(function);
-        uint32_t count = 0;
-        if (XR_SUCCEEDED(enumerate(nullptr, 0, &count, nullptr)) && count) {
-            std::vector<XrExtensionProperties> all(count, {XR_TYPE_EXTENSION_PROPERTIES});
-            if (XR_SUCCEEDED(enumerate(nullptr, count, &count, all.data()))) {
-                for (const auto& e : all) out += std::string(" ") + e.extensionName;
-            }
-        }
-    } else {
-        out += " unbekannt";
-    }
     return out + "\n";
+}
+
+std::string describeRuntime(XrInstance instance, PFN_xrGetInstanceProcAddr next) {
+    PFN_xrVoidFunction function = nullptr;
+    XrInstanceProperties p{XR_TYPE_INSTANCE_PROPERTIES};
+    if (XR_FAILED(next(instance, "xrGetInstanceProperties", &function)) || !function ||
+        XR_FAILED(reinterpret_cast<PFN_xrGetInstanceProperties>(function)(instance, &p))) {
+        return "Laufzeit: unbekannt\n";
+    }
+    return formatted("Laufzeit: %s %u.%u.%u\n", p.runtimeName, XR_VERSION_MAJOR(p.runtimeVersion), XR_VERSION_MINOR(p.runtimeVersion),
+                     XR_VERSION_PATCH(p.runtimeVersion));
 }
 
 std::string describeViews(const XrApi& api, XrInstance instance, XrSystemId system, XrViewConfigurationType type) {

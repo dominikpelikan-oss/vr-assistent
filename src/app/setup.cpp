@@ -17,6 +17,7 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr wchar_t kOpenXrKey[] = L"SOFTWARE\\Khronos\\OpenXR\\1";
+constexpr wchar_t kLayersKey[] = L"SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit";
 constexpr wchar_t kRuntimesKey[] = L"SOFTWARE\\Khronos\\OpenXR\\1\\AvailableRuntimes";
 constexpr wchar_t kActive[] = L"ActiveRuntime";
 constexpr char kDepthSection[] = "OpenXR", kDepthKey[] = "DepthLayerExtensionEnabled";
@@ -73,6 +74,23 @@ fs::path pimaxRuntime() {
         if (fs::is_regular_file(path, ec)) return path;
     }
     return {};
+}
+
+// Alle Layer, die OpenXR-Programme ungefragt laden, in der Reihenfolge der Registry.
+std::string installedLayers() {
+    std::string out;
+    for (const HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(root, kLayersKey, 0, KEY_READ, &key) != ERROR_SUCCESS) continue;
+        for (DWORD i = 0;; ++i) {
+            wchar_t name[1024] = {};
+            DWORD length = ARRAYSIZE(name), type = 0, disabled = 0, size = sizeof(disabled);
+            if (RegEnumValueW(key, i, name, &length, nullptr, &type, reinterpret_cast<BYTE*>(&disabled), &size) != ERROR_SUCCESS) break;
+            out += (type == REG_DWORD && !disabled ? "an   " : "aus  ") + utf8(name) + "\n";
+        }
+        RegCloseKey(key);
+    }
+    return out.empty() ? "(keine)\n" : out;
 }
 
 fs::path iracingSettings() { return knownFolder(FOLDERID_Documents) / L"iRacing" / L"rendererDX11OpenXR.ini"; }
@@ -179,6 +197,7 @@ bool runsElevated(DWORD processId) {
 
 fs::path saveReport(const std::string& status) {
     std::string out = "VR-Assistent " VRA_VERSION ", Bericht\n\n" + status + "\n";
+    out += "\n===== OpenXR-Layer =====\n" + installedLayers();
     constexpr size_t kLast = 256 * 1024;
     for (const wchar_t* name : {L"config.ini", L"app.log", L"layer.log", L"kalibrierung.txt", L"testfahrt.txt", L"testfahrt-vorher.txt"}) {
         const std::string text = readText(dataFolder() / name, std::wstring_view(name).starts_with(L"testfahrt.") ? 4u << 20 : kLast);

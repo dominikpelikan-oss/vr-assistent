@@ -55,6 +55,7 @@ bool g_depthUnreadable = false;  // MOCK_DEPTH_COPY: Tiefenbilder lassen sich nu
 bool g_reject = false, g_still = false, g_look = false, g_recentered = false;
 std::string g_recenterFile;
 
+bool g_instance = false;
 bool g_session = false, g_running = false;
 ComPtr<ID3D11Device> g_device;
 ComPtr<ID3D11DeviceContext> g_context;
@@ -252,6 +253,7 @@ void saveShot(const XrFrameEndInfo& info) {
 // OpenXR-Funktionen
 
 XrResult XRAPI_CALL mockEnumerateInstanceExtensionProperties(const char*, uint32_t capacity, uint32_t* count, XrExtensionProperties* out) {
+    RULE(!g_instance, "Erweiterungen mitten im Start abgefragt");
     const char* names[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME, XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME, XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME};
     *count = 3;
     for (uint32_t i = 0; i < std::min(capacity, 3u); ++i) {
@@ -275,10 +277,12 @@ XrResult XRAPI_CALL mockCreateInstance(const XrInstanceCreateInfo* info, XrInsta
     }
     if (!g_out.empty() && !g_log) g_log = std::fopen((g_out + "\\" + g_name + "_laufzeit.log").c_str(), "a");  // je Sitzung wird die Laufzeit neu geladen
     print("Instanz fuer %s, %u Erweiterungen", info->applicationInfo.applicationName, info->enabledExtensionCount);
+    g_instance = true;
     *instance = reinterpret_cast<XrInstance>(1);
     return XR_SUCCESS;
 }
 XrResult XRAPI_CALL mockDestroyInstance(XrInstance) {
+    g_instance = false;
     RULE(!g_session, "Sitzung beim Beenden noch offen");
     print("ENDE: %d Bilder, davon %d mit Haenden, %d Verstoesse", g_frames, g_handFrames, g_violations);
     return XR_SUCCESS;

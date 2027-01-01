@@ -8,6 +8,7 @@
 
 #include <openxr/openxr_loader_negotiation.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <future>
 #include <cstring>
@@ -32,7 +33,9 @@ namespace {
 struct Instance {
     XrInstance handle = XR_NULL_HANDLE;
     bool active = false;  // nur in iRacing
+    bool careful = false;  // siehe LayerMode
     XrApi next;
+    PFN_xrGetSystem getSystem = nullptr;
     std::string description;  // für das Protokoll der Fahrt
 };
 
@@ -95,7 +98,7 @@ public:
         const std::lock_guard lock(m_mutex);
         m_gameImages[handle] = info;
         m_gameImages[handle].next = nullptr;
-        m_depth.created(handle, info);
+        if (!m_instance->careful) m_depth.created(handle, info);
     }
     GameDepth& depth() { return m_depth; }
     void swapchainDestroyed(XrSwapchain handle) {
@@ -121,7 +124,9 @@ public:
         m_ownSeconds += clockSeconds() - begin;
         ++m_frames;
         if (m_quads.empty() || info->layerCount + m_quads.size() > m_maxLayers) {
-            return next().EndFrame(m_session, info);
+            const XrResult result = next().EndFrame(m_session, info);
+            noteResult(result, 0);
+            return result;
         }
 
         m_layers.assign(info->layers, info->layers + info->layerCount);
@@ -132,6 +137,7 @@ public:
         extended.layerCount = static_cast<uint32_t>(m_layers.size());
         extended.layers = m_layers.data();
         const XrResult result = next().EndFrame(m_session, &extended);
+        noteResult(result, m_quads.size());
         if (XR_SUCCEEDED(result) || result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST) return result;
 
         // Lehnt die Laufzeit unsere Ebenen ab, bekommt sie das unveränderte Bild des Spiels.
@@ -142,6 +148,16 @@ public:
     }
 
 private:
+    // Hält fest, ob überhaupt Bilder ankommen und ob die Laufzeit sie annimmt.
+    void noteResult(XrResult result, size_t added) {
+        const bool first = m_frameResults == 0, hands = added && !m_loggedHands;
+        if ((!first && !hands && result == m_lastResult) || m_frameResults >= 40) return;
+        ++m_frameResults;
+        m_lastResult = result;
+        m_loggedHands |= added > 0;
+        logLine("%s, %zu eigene Ebenen: xrEndFrame = %d", first ? "Erstes Bild des Spiels" : hands ? "Erstes Bild mit Händen oder Buttonbox" : "Bild", added, result);
+    }
+
     // Merkt Text für das Protokoll vor. Geschrieben wird er abseits des Bildtakts.
     void note(std::string text) {
         const std::lock_guard lock(m_mutex);
@@ -290,7 +306,7 @@ private:
         }
         constexpr uint32_t kMostLayers = 9;  // Buttonbox, Umriss, Hände, Anleitung, dazu die Schatten
         wheel.shadows = info.layerCount + kMostLayers <= m_maxLayers;
-        if (const auto space = m_overlay.spacePose(info.displayTime, wheel.space)) {
+        if (const auto space = m_overlay.spacePose(info.displayTime, wheel.space); space && !m_instance->careful) {
             m_depth.update(next(), m_device.Get(), m_context.Get(), info, *space);
             shareDepth(car, place, now);
             wheel.depth = &m_depth;
@@ -504,6 +520,9 @@ private:
     float m_lastSteering = 0, m_steeringSpeed = 0;
     double m_lastRender = 0;
     uint32_t m_padKeys = 0;
+    int m_frameResults = 0;
+    XrResult m_lastResult = XR_SUCCESS;
+    bool m_loggedHands = false;
     bool m_overlayReady = false;
     bool m_disabled = false;
     std::vector<XrCompositionLayerQuad> m_quads;
@@ -629,14 +648,29 @@ XrResult XRAPI_CALL layerDestroyInstance(XrInstance handle) {
         std::erase_if(g_owners, [&](const auto& entry) { return entry.second == instance; });
         std::erase_if(g_swapchains, [&](const auto& entry) { return entry.second.instance == instance; });
     }
-    return instance->next.DestroyInstance(handle);
+    const XrResult result = instance->next.DestroyInstance(handle);
+    logLine("Instanz beendet: %d", result);
+    return result;
+}
+
+// Nur für das Protokoll: Findet das Spiel die Brille?
+XrResult XRAPI_CALL layerGetSystem(XrInstance handle, const XrSystemGetInfo* info, XrSystemId* system) {
+    const auto instance = findInstance(handle);
+    if (!instance || !instance->getSystem) return XR_ERROR_HANDLE_INVALID;
+    const XrResult result = instance->getSystem(handle, info, system);
+    static std::atomic<int> last = 1 << 30;
+    if (last.exchange(result) != result) logLine("Brille gesucht: %d", result);
+    return result;
 }
 
 XrResult XRAPI_CALL layerCreateSession(XrInstance handle, const XrSessionCreateInfo* info, XrSession* session) {
     const auto instance = findInstance(handle);
     if (!instance) return XR_ERROR_HANDLE_INVALID;
+    logLine("Spiel beginnt eine Sitzung");
     const XrResult result = instance->next.CreateSession(handle, info, session);
+    if (XR_FAILED(result)) logLine("Sitzung abgelehnt: %d", result);
     if (XR_FAILED(result) || !info) return result;
+    guarded("Protokoll", [&] { instance->description += describeRuntime(handle, instance->next.GetInstanceProcAddr); });
     {
         const std::unique_lock lock(g_mutex);
         g_owners[*session] = instance;
@@ -688,7 +722,9 @@ XrResult XRAPI_CALL layerBeginSession(XrSession handle, const XrSessionBeginInfo
     if (!instance) return XR_ERROR_HANDLE_INVALID;
     const auto session = findSession(handle);
     if (info && session) guarded("Sitzungsbeginn", [&] { session->setViewType(info->primaryViewConfigurationType); });
-    return instance->next.BeginSession(handle, info);
+    const XrResult result = instance->next.BeginSession(handle, info);
+    logLine("Sitzung läuft (View-Konfiguration %d): %d", info ? info->primaryViewConfigurationType : 0, result);
+    return result;
 }
 
 XrResult XRAPI_CALL layerCreateSwapchain(XrSession handle, const XrSwapchainCreateInfo* info, XrSwapchain* swapchain) {
@@ -696,12 +732,13 @@ XrResult XRAPI_CALL layerCreateSwapchain(XrSession handle, const XrSwapchainCrea
     if (!instance) return XR_ERROR_HANDLE_INVALID;
     // Ein Tiefenbild soll auch lesbar sein. Lehnt die Laufzeit das ab, bleibt es beim Wunsch des Spiels.
     XrResult result = XR_ERROR_FEATURE_UNSUPPORTED;
-    if (info && info->usageFlags & XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT && findSession(handle)) {
+    if (info && info->usageFlags & XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT && !instance->careful && findSession(handle)) {
         XrSwapchainCreateInfo readable = *info;
         readable.usageFlags |= XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
         result = instance->next.CreateSwapchain(handle, &readable, swapchain);
     }
     if (XR_FAILED(result)) result = instance->next.CreateSwapchain(handle, info, swapchain);
+    if (XR_FAILED(result) && info) logLine("Bildpuffer abgelehnt (%s): %d", describeSwapchain(*info).c_str(), result);
     if (XR_FAILED(result) || !info || !swapchain) return result;
     {
         const std::unique_lock lock(g_mutex);
@@ -762,6 +799,7 @@ XrResult XRAPI_CALL layerGetInstanceProcAddr(XrInstance handle, const char* name
 
     static const struct { const char* name; PFN_xrVoidFunction function; } kHooks[] = {
         {"xrDestroyInstance", reinterpret_cast<PFN_xrVoidFunction>(layerDestroyInstance)},
+        {"xrGetSystem", reinterpret_cast<PFN_xrVoidFunction>(layerGetSystem)},
         {"xrCreateSession", reinterpret_cast<PFN_xrVoidFunction>(layerCreateSession)},
         {"xrDestroySession", reinterpret_cast<PFN_xrVoidFunction>(layerDestroySession)},
         {"xrBeginSession", reinterpret_cast<PFN_xrVoidFunction>(layerBeginSession)},
@@ -786,7 +824,19 @@ XrResult XRAPI_CALL layerCreateInstance(const XrInstanceCreateInfo* info, const 
 
     XrResult result = XR_ERROR_EXTENSION_NOT_PRESENT;
     const bool simulation = isSimulation();
+    LayerMode mode = LayerMode::Full;
+    std::string description;
     if (simulation) {
+        openLog(L"layer.log");
+        guarded("Einstellungen", [&] { mode = loadConfig().layerMode; });
+        logLine("Layer " VRA_VERSION " geladen in \"%s\"%s", info->applicationInfo.applicationName,
+                mode == LayerMode::Full ? "" : mode == LayerMode::Careful ? ", vorsichtig" : ", reicht nur durch");
+        guarded("Protokoll", [&] {
+            description = describeGame(*info);
+            logLine("%s", description.c_str());
+        });
+    }
+    if (simulation && mode == LayerMode::Full) {
         // Für die Umrechnung "Uhrzeit -> OpenXR-Zeit"; geht zur Not auch ohne.
         std::vector<const char*> extensions(info->enabledExtensionNames,
                                             info->enabledExtensionNames + info->enabledExtensionCount);
@@ -798,22 +848,30 @@ XrResult XRAPI_CALL layerCreateInstance(const XrInstanceCreateInfo* info, const 
         extended.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
         extended.enabledExtensionNames = extensions.data();
         result = nextInfo->nextCreateApiLayerInstance(&extended, &nextLayerInfo, handle);
+        if (XR_FAILED(result)) logLine("Instanz mit eigener Erweiterung abgelehnt: %d", result);
     }
-    if (result == XR_ERROR_EXTENSION_NOT_PRESENT) {
+    if (XR_FAILED(result)) {
         result = nextInfo->nextCreateApiLayerInstance(info, &nextLayerInfo, handle);
     }
+    if (simulation) logLine("Instanz: %d", result);
     if (XR_FAILED(result)) return result;
 
     auto instance = std::make_shared<Instance>();
     instance->handle = *handle;
     instance->next.GetInstanceProcAddr = nextInfo->nextGetInstanceProcAddr;
     if (simulation) {
-        openLog(L"layer.log");
         openStatus();
-        logLine("Layer " VRA_VERSION " geladen in \"%s\"", info->applicationInfo.applicationName);
-        instance->active = instance->next.load(*handle, nextInfo->nextGetInstanceProcAddr);
-        if (!instance->active) publish(LayerState::Failed);
-        guarded("Protokoll", [&] { instance->description = describeInstance(*handle, nextInfo->nextGetInstanceProcAddr, *info); });
+        instance->description = description;
+        instance->careful = mode != LayerMode::Full;
+        if (mode == LayerMode::PassThrough) {
+            publish(LayerState::PassThrough);
+        } else {
+            PFN_xrVoidFunction getSystem = nullptr;
+            nextInfo->nextGetInstanceProcAddr(*handle, "xrGetSystem", &getSystem);
+            instance->getSystem = reinterpret_cast<PFN_xrGetSystem>(getSystem);
+            instance->active = instance->next.load(*handle, nextInfo->nextGetInstanceProcAddr) && getSystem;
+            if (!instance->active) publish(LayerState::Failed);
+        }
     }
     const std::unique_lock lock(g_mutex);
     g_instances[*handle] = std::move(instance);

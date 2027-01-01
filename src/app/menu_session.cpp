@@ -136,6 +136,9 @@ std::string MenuSession::connect(Xr& xr) {
     if (XR_FAILED(result)) return describe("xrEnumerateInstanceExtensionProperties", result);
     std::vector<XrExtensionProperties> available(count, {XR_TYPE_EXTENSION_PROPERTIES});
     xrEnumerateInstanceExtensionProperties(nullptr, count, &count, available.data());
+    std::string offered;
+    for (const auto& e : available) offered += std::string(" ") + e.extensionName;
+    if (std::exchange(m_offered, offered) != offered) logLine("Erweiterungen der Laufzeit:%s", offered.c_str());
     const auto supported = [&](const char* name) {
         return std::any_of(available.begin(), available.end(),
                            [&](const auto& e) { return !std::strcmp(e.extensionName, name); });

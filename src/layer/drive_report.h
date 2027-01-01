@@ -25,8 +25,9 @@ private:
 
 std::string formatted(const char* format, ...);
 
-// Laufzeit und Erweiterungen. next: nächstes Glied der Layer-Kette
-std::string describeInstance(XrInstance instance, PFN_xrGetInstanceProcAddr next, const XrInstanceCreateInfo& info);
+// Was das Spiel verlangt. Fragt die Laufzeit absichtlich nichts, denn das Spiel startet gerade erst.
+std::string describeGame(const XrInstanceCreateInfo& info);
+std::string describeRuntime(XrInstance instance, PFN_xrGetInstanceProcAddr next);
 std::string describeViews(const XrApi& api, XrInstance instance, XrSystemId system, XrViewConfigurationType type);
 std::string describeSwapchain(const XrSwapchainCreateInfo& info);
 

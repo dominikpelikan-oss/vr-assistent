@@ -18,6 +18,7 @@ enum class LayerState : int32_t {
     UnsupportedGraphics, // iRacing nutzt nicht Direct3D 11
     Running,             // VR-Sitzung läuft, Hände werden bei Bedarf gezeichnet
     Failed,              // Fehler, siehe layer.log
+    PassThrough,         // tut auf Wunsch des Nutzers nichts
 };
 
 // Beim Ausrichten der Buttonbox: Taste und Fingerspitze im Moment des Drucks.

@@ -573,6 +573,8 @@ std::vector<App::Check> App::checks() const {
 
     if (m_layerInstall == LayerInstall::Installed) {
         add({"Hände in iRacing", kGood, "eingerichtet"});
+        if (m_config.layerMode == LayerMode::Careful) list.back() = {"Hände in iRacing", kWarn, "Die Layer läuft vorsichtig, ohne Tiefenbild (Reiter \"Hände\")."};
+        if (m_config.layerMode == LayerMode::PassThrough) list.back() = {"Hände in iRacing", kWarn, "Die Layer wird nur geladen und zeigt nichts (Reiter \"Hände\")."};
     } else {
         const bool missing = m_layerInstall == LayerInstall::Missing;
         add({"Hände in iRacing", missing ? kBad : kWarn, missing ? "Die Layer ist noch nicht eingerichtet." : "Die eingerichtete Layer ist älter als das Programm.",
@@ -609,7 +611,7 @@ std::vector<App::Check> App::checks() const {
     }
     // Vor dem Rennen ist noch offen, ob ein Tiefenbild kommt; dann gilt, was in den Einstellungen von iRacing steht.
     const DepthState depth = depthState();
-    const bool searching = m_config.wheel.find && m_setup.iracingDepth != 0 &&
+    const bool searching = m_config.wheel.find && m_config.layerMode == LayerMode::Full && m_setup.iracingDepth != 0 &&
                            (!racing || !m_layerStatus || depth == DepthState::Ready || depth == DepthState::Implausible);
     for (int car = 0; car < static_cast<int>(m_config.wheel.cars.size()); ++car) {
         if (m_config.wheel.cars[car].found) {
@@ -794,6 +796,9 @@ void App::drawStatus() {
             case LayerState::Failed:
                 statusLine("Hände in iRacing", kBad, "Fehler, Einzelheiten stehen in layer.log");
                 break;
+            case LayerState::PassThrough:
+                statusLine("Hände in iRacing", kWarn, "auf deinen Wunsch nur geladen, ohne Anzeige (Reiter \"Hände\")");
+                break;
             default: statusLine("Hände in iRacing", kWarn, "geladen, wartet auf das VR-Bild"); break;
         }
     } else if (m_layerSilent) {
@@ -866,6 +871,11 @@ void App::drawHandsTab() {
 
     auto& h = m_config.hands;
     bool c = false;
+    int layerMode = static_cast<int>(m_config.layerMode);
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    c |= ImGui::Combo("Betrieb der Layer", &layerMode, "Normal\0Vorsichtig, ohne Tiefenbild\0Nur laden, nichts anzeigen\0");
+    m_config.layerMode = static_cast<LayerMode>(layerMode);
+    ImGui::SetItemTooltip("Bleibt das Bild in iRacing schwarz, erst \"Vorsichtig\" ausprobieren, dann \"Nur laden\".\nGilt ab dem nächsten Start von iRacing.");
     ImGui::SeparatorText("Darstellung");
     c |= ImGui::Checkbox("Hände anzeigen", &h.enabled);
     int mode = static_cast<int>(h.mode);

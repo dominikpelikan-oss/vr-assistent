@@ -57,6 +57,8 @@ static void testMath() {
 }
 
 static void testConfig() {
+    CHECK(Config::parse("").layerMode == LayerMode::Full && Config::parse("layer_mode = 1\n").layerMode == LayerMode::Careful);
+    CHECK(Config::parse(Config::parse("layer_mode = 2\n").serialize()).layerMode == LayerMode::PassThrough);
     Config c;
     c.mount.type = MountType::Desk;
     c.mount.zMm = -123.5f;

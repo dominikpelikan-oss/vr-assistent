@@ -89,7 +89,8 @@ def simulate(name, exe=tests / "iRacingSim64DX11.exe", frames=90, shots="", **en
     result.unlink(missing_ok=True)
     code = run(exe, frames, win(result), timeout=150, MOCK_NAME=name, MOCK_SHOTS=shots, **env)
     log = read(out / f"{name}_laufzeit.log")
-    end = re.search(r"ENDE: (\d+) Bilder, davon (\d+) mit Haenden, (\d+) Verstoesse", log)
+    # Die Attrappe startet OpenXR wie iRacing zweimal, es zählt der letzte Start.
+    end = ([None] + list(re.finditer(r"ENDE: (\d+) Bilder, davon (\d+) mit Haenden, (\d+) Verstoesse", log)))[-1]
     for line in [*read(result).splitlines(), *log.splitlines()]:
         if "FEHLER" in line or "ABBRUCH" in line or "VERSTOSS" in line:
             print("          " + line)
@@ -185,6 +186,20 @@ if wanted("rennen"):
     check(bad == 0, f"{bad} Regelverstöße gegen OpenXR")
     check("Lenkrad: BMW M4 GT3" in read(app_data / "layer.log"), "Auto wird an der Telemetrie erkannt")
     check(green_share(out / "rennen_80.bmp") < 0.0001, "Das Lenkrad selbst bleibt unsichtbar")
+
+if wanted("vorsichtig"):
+    print("Betrieb der Layer: vorsichtig und nur geladen")
+    for mode, name in ((1, "vorsichtig"), (2, "nur_geladen")):
+        (app_data / "layer.log").unlink(missing_ok=True)
+        configure(config + f"layer_mode = {mode}\n")
+        code, text, frames, hands, bad = simulate(name, frames=60, SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", SIM_DEPTH="1")
+        log = read(app_data / "layer.log")
+        check(code == 0 and bad == 0, f"{name}: keine Fehler")
+        check((hands > 20) == (mode == 1), f"{name}: Hände in {hands} von {frames} Bildern")
+        check("Instanz fuer iRacing-Attrappe, 2 Erweiterungen" in read(out / f"{name}_laufzeit.log"), f"{name}: Die Laufzeit bekommt genau die Wünsche des Spiels")
+        check("Tiefenbild" not in log, f"{name}: Das Tiefenbild bleibt unberührt")
+        check(("Sitzung läuft" in log) == (mode == 1), f"{name}: Protokoll passt")
+        print(*("          " + l[11:] for l in log.splitlines()), sep="\n")
 
 if wanted("verloren"):
     print("Sensor verliert die Hände, dann wird geschaltet")

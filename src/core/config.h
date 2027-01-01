@@ -135,7 +135,15 @@ struct PanelConfig {
     bool keepMouseInside = false;
 };
 
+// Wie weit die Layer in iRacing eingreift. Zum Eingrenzen, falls das Bild in der Brille schwarz bleibt.
+enum class LayerMode {
+    Full,
+    Careful,      // ohne Tiefenbild und ohne zusätzliche Wünsche an die Laufzeit
+    PassThrough,  // wird nur geladen und zeigt nichts
+};
+
 struct Config {
+    LayerMode layerMode = LayerMode::Full;
     MountConfig mount;
     bool offerCalibration = true;  // im stehenden Auto von selbst anbieten, solange nicht kalibriert
     bool report = true;            // Protokoll der letzten Fahrt schreiben

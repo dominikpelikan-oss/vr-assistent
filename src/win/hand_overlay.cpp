@@ -68,6 +68,10 @@ bool HandOverlay::locate(XrTime displayTime, float predictionMs, Vec3 (&eyes)[2]
         if (XR_SUCCEEDED(m_api->ConvertWin32PerformanceCounterToTimeKHR(m_instance, &now, &t))) {
             sampleTime = std::min<XrTime>(t + static_cast<XrTime>(predictionMs * 1e6f), displayTime);
         }
+    } else {
+        // Auch ohne die Erweiterung zählen Laufzeiten unter Windows meist die Nanosekunden derselben Uhr.
+        const auto t = static_cast<XrTime>(clockSeconds() * 1e9);
+        if (t < displayTime && displayTime - t < 150'000'000) sampleTime = std::min<XrTime>(t + static_cast<XrTime>(predictionMs * 1e6f), displayTime);
     }
     XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
     constexpr XrSpaceLocationFlags kLocated = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;

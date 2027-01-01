@@ -50,6 +50,7 @@ private:
     mutable std::mutex m_mutex;  // schützt m_status, m_config, m_target
     std::condition_variable m_wake;
     MenuStatus m_status;
+    std::string m_offered;  // Erweiterungen der Laufzeit, fürs Protokoll
     Config m_config;
     CaptureTarget m_target;
     std::atomic<bool> m_quit{false};

@@ -29,6 +29,9 @@ void visit(Config& c, Visitor&& v) {
         field = static_cast<std::decay_t<decltype(field)>>(value);
     };
 
+    int layerMode = static_cast<int>(c.layerMode);
+    v("layer_mode", layerMode, 0, 2);
+    c.layerMode = static_cast<LayerMode>(layerMode);
     choice("sensor_position", c.mount.type);
     v("sensor_x_mm", c.mount.xMm, -1000.f, 1000.f);
     v("sensor_y_mm", c.mount.yMm, -1500.f, 1000.f);
