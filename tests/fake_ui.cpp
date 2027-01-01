@@ -36,7 +36,8 @@ static void logCursor(HWND window) {
     CURSORINFO info{sizeof(info)};
     GetCursorInfo(&info);
     const bool ours = info.hCursor == reinterpret_cast<HCURSOR>(GetClassLongPtrW(window, GCLP_HCURSOR));
-    if (FILE* f = _wfopen((std::wstring(folder) + L"\\zeiger.txt").c_str(), L"w")) {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, (std::wstring(folder) + L"\\zeiger.txt").c_str(), L"w") == 0) {
         std::fprintf(f, "%s, Zeiger %s, Position %ld/%ld, Maus angeschlossen: %d\n",
                      info.flags == CURSOR_SHOWING ? "sichtbar" : info.flags == 0 ? "versteckt" : "unterdrueckt",
                      ours ? "gruen" : "fremd", info.ptScreenPos.x, info.ptScreenPos.y, GetSystemMetrics(SM_MOUSEPRESENT));

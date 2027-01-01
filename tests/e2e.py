@@ -139,10 +139,12 @@ if not wine:  # Wine kann keine Fenster aufnehmen
     share = color_share(out / "menue_90.bmp", 0, 255, 0)
     check(share > 0.0001, f"Mauszeiger ist auf der Leinwand zu sehen (grüner Zeiger: {share:.3%} des Bildes)")
 begin = time.time()
-sim = start(tests / "iRacingSim64DX11.exe", 400, win(out / "uebergabe.txt"), MOCK_NAME="uebergabe")
+sim = start(tests / "iRacingSim64DX11.exe", 200, win(out / "uebergabe.txt"), MOCK_NAME="uebergabe")
 check(wait_for(lambda: "Brille freigegeben" in read(app_log), 10), "Brille wird beim Start der Simulation freigegeben")
 print(f"          nach {time.time() - begin:.1f} s")
-check(sim.wait(60) == 0, "Rennen läuft daneben fehlerfrei")
+# Ohne Grafikkarte zeichnet der Prozessor die Hände langsamer, als die Attrappe Bilder abgibt. Der
+# Rückstand wird beim Beenden aufgeholt (ohne Hände endet sie sofort), daher die lange Frist.
+check(sim.wait(180) == 0, "Rennen läuft daneben fehlerfrei")
 check(wait_for(lambda: read(app_log).count("Brille übernommen") >= 2, 15), "Nach dem Rennen kommt das Menü zurück")
 log = read(out / "menue_laufzeit.log")
 sessions = [tuple(map(int, m)) for m in re.findall(r"ENDE: (\d+) Bilder, davon (\d+) mit Haenden, (\d+) Verstoesse", log)]
