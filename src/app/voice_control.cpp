@@ -228,7 +228,7 @@ void VoiceControl::run() {
                     case SpeechEvent::Kind::Unclear: {
                         noise = false;
                         auto command = findVoiceCommand(active.phrases, event.text);
-                        if (command && !voiceTrusted(*command, event.confidence)) command.reset();
+                        if (command && (event.kind == SpeechEvent::Kind::Unclear || !voiceTrusted(*command, event.confidence))) command.reset();
                         logLine("Gehört: \"%s\" (%.2f)%s", event.text.c_str(), event.confidence, command ? "" : ", nicht ausgeführt");
                         if (!command) break;
                         answered = true;

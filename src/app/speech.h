@@ -23,8 +23,8 @@ std::vector<std::string> microphoneNames();
 
 struct SpeechEvent {
     enum class Kind { Opened, Level, Noise, Heard, Unclear, Closed } kind;
-    std::string text;       // Heard
-    float confidence = 0;   // Heard: 0 bis 1
+    std::string text;       // Heard und Unclear
+    float confidence = 0;   // dazu, 0 bis 1
     int level = 0;          // Level: 0 bis 100
     HRESULT error = S_OK;   // Closed
 };
@@ -33,9 +33,10 @@ class SpeechEngine {
 public:
     enum class Problem { None, NoLanguage, NoMicrophone, Failed };
     // phrases: wie VoicePhrase::text. numbers: Wörter, die für # stehen können. microphone: leer = Standard.
-    // file: statt des Mikrofons eine Tondatei (für Tests).
+    // Für Tests: file ist eine Tondatei statt des Mikrofons, newer nimmt die zweite Erkennung von Windows.
     Problem open(const std::vector<std::string>& phrases, const std::vector<std::string>& numbers, const std::string& microphone,
-                 LANGID language = kGerman, const wchar_t* file = nullptr);
+                 LANGID language = kGerman, const wchar_t* file = nullptr, bool newer = false);
+    bool feed(const wchar_t* file);  // nächste Tondatei (für Tests)
     void close();
     bool listen(bool on);  // öffnet und schließt auch das Mikrofon
     HANDLE event() const { return m_event; }  // wird gesetzt, wenn poll() etwas liefert

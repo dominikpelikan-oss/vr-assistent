@@ -7,6 +7,10 @@
 namespace vra {
 namespace {
 
+// Neuere Stimmen und Erkennungen führt Windows in eigenen Listen.
+constexpr const wchar_t* kNewerVoices = L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices";
+constexpr const wchar_t* kNewerRecognizers = L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Recognizers";
+
 std::vector<ComPtr<ISpObjectToken>> tokens(const wchar_t* category, const wchar_t* wanted) {
     std::vector<ComPtr<ISpObjectToken>> out;
     ComPtr<ISpObjectTokenCategory> group;
@@ -83,9 +87,9 @@ void SpeechEngine::close() {
 }
 
 SpeechEngine::Problem SpeechEngine::open(const std::vector<std::string>& phrases, const std::vector<std::string>& numbers, const std::string& microphone,
-                                         LANGID language, const wchar_t* file) {
+                                         LANGID language, const wchar_t* file, bool newer) {
     close();
-    const ComPtr<ISpObjectToken> engine = forLanguage(SPCAT_RECOGNIZERS, language);
+    const ComPtr<ISpObjectToken> engine = forLanguage(newer ? kNewerRecognizers : SPCAT_RECOGNIZERS, language);
     if (!engine) return Problem::NoLanguage;
     const auto failed = [this](const char* where) {
         logLine("Spracherkennung: %s: 0x%08lX", where, m_error);
@@ -96,13 +100,11 @@ SpeechEngine::Problem SpeechEngine::open(const std::vector<std::string>& phrases
     if (FAILED(m_error)) return failed("Start");
     m_error = m_recognizer->SetRecognizer(engine.Get());
     if (FAILED(m_error)) return failed("Sprache");
+    // Windows verwirft sonst alles unter 20 %. Was sicher genug ist, entscheidet voiceTrusted().
+    if (m_recognizer->SetPropertyNum(L"CFGConfidenceRejectionThreshold", 5) != S_OK) logLine("Spracherkennung: Grenze nicht einstellbar");
 
     if (file) {
-        ComPtr<ISpStream> stream;
-        m_error = CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&stream));
-        if (SUCCEEDED(m_error)) m_error = stream->BindToFile(file, SPFM_OPEN_READONLY, nullptr, nullptr, 0);
-        if (SUCCEEDED(m_error)) m_error = m_recognizer->SetInput(stream.Get(), TRUE);
-        if (FAILED(m_error)) return failed("Tondatei");
+        if (!feed(file)) return failed("Tondatei");
     } else {
         ComPtr<ISpObjectToken> chosen;
         for (const auto& token : tokens(SPCAT_AUDIOIN, nullptr)) {
@@ -163,6 +165,14 @@ HRESULT SpeechEngine::load(const std::vector<std::string>& phrases, const std::v
     return hr;
 }
 
+bool SpeechEngine::feed(const wchar_t* file) {
+    ComPtr<ISpStream> stream;
+    m_error = CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&stream));
+    if (SUCCEEDED(m_error)) m_error = stream->BindToFile(file, SPFM_OPEN_READONLY, nullptr, nullptr, 0);
+    if (SUCCEEDED(m_error)) m_error = m_recognizer->SetInput(stream.Get(), TRUE);
+    return SUCCEEDED(m_error);
+}
+
 bool SpeechEngine::listen(bool on) {
     if (!m_recognizer) return false;
     m_error = m_recognizer->SetRecoState(on ? SPRST_ACTIVE : SPRST_INACTIVE);
@@ -181,14 +191,18 @@ std::vector<SpeechEvent> SpeechEngine::poll() {
             case SPEI_START_SR_STREAM: out.push_back({SpeechEvent::Kind::Opened}); break;
             case SPEI_SOUND_START: out.push_back({SpeechEvent::Kind::Noise}); break;
             case SPEI_SR_AUDIO_LEVEL: out.push_back({SpeechEvent::Kind::Level, {}, 0, static_cast<int>(event.wParam)}); break;
-            case SPEI_FALSE_RECOGNITION: out.push_back({SpeechEvent::Kind::Unclear}); break;
             case SPEI_END_SR_STREAM: out.push_back({SpeechEvent::Kind::Closed, {}, 0, 0, static_cast<HRESULT>(event.lParam)}); break;
+            case SPEI_FALSE_RECOGNITION:
             case SPEI_RECOGNITION: {
+                SpeechEvent heard{event.eEventId == SPEI_RECOGNITION ? SpeechEvent::Kind::Heard : SpeechEvent::Kind::Unclear};
                 ComPtr<ISpRecoResult> result;
                 wchar_t* text = nullptr;
                 SPPHRASE* phrase = nullptr;
-                if (!object || FAILED(object.As(&result)) || FAILED(result->GetText(static_cast<ULONG>(SP_GETWHOLEPHRASE), static_cast<ULONG>(SP_GETWHOLEPHRASE), FALSE, &text, nullptr)) || !text) break;
-                SpeechEvent heard{SpeechEvent::Kind::Heard, narrow(text)};
+                if (!object || FAILED(object.As(&result)) || FAILED(result->GetText(static_cast<ULONG>(SP_GETWHOLEPHRASE), static_cast<ULONG>(SP_GETWHOLEPHRASE), FALSE, &text, nullptr)) || !text) {
+                    if (heard.kind == SpeechEvent::Kind::Unclear) out.push_back(std::move(heard));
+                    break;
+                }
+                heard.text = narrow(text);
                 if (SUCCEEDED(result->GetPhrase(&phrase)) && phrase) heard.confidence = phrase->Rule.SREngineConfidence;
                 CoTaskMemFree(phrase);
                 CoTaskMemFree(text);
@@ -202,9 +216,7 @@ std::vector<SpeechEvent> SpeechEngine::poll() {
 }
 
 bool SpeechVoice::open(LANGID language, int other) {
-    // Die neueren Stimmen von Windows stehen in einer eigenen Liste.
-    constexpr const wchar_t* kNewer = L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices";
-    const ComPtr<ISpObjectToken> token = other ? forLanguage(kNewer, language, static_cast<size_t>(other - 1)) : forLanguage(SPCAT_VOICES, language);
+    const ComPtr<ISpObjectToken> token = other ? forLanguage(kNewerVoices, language, static_cast<size_t>(other - 1)) : forLanguage(SPCAT_VOICES, language);
     if (!token || FAILED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&m_voice))) || FAILED(m_voice->SetVoice(token.Get()))) {
         m_voice.Reset();
     }
@@ -223,7 +235,7 @@ void SpeechVoice::hush() {
 
 HRESULT SpeechVoice::saveTo(const std::string& text, const wchar_t* file) {
     if (!m_voice) return E_UNEXPECTED;
-    WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0};
+    WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0};
     ComPtr<ISpStream> stream;
     HRESULT hr = CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&stream));
     if (SUCCEEDED(hr)) hr = stream->BindToFile(file, SPFM_CREATE_ALWAYS, &SPDFID_WaveFormatEx, &format, 0);

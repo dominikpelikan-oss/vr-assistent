@@ -12,17 +12,26 @@ concurrency:
   group: sprachbefehle
   cancel-in-progress: true
 jobs:
-  deutsch:
+  englisch:  # ist auf dem Testrechner schon da
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Bauen
         run: |
           cmake -S . -B build -A x64
           cmake --build build --config Release --parallel --target voice_check
-      - name: Gegenprobe auf Englisch, das ist schon da
-        run: build/tests/voice_check.exe . englisch
+      - name: Gegenprobe
+        run: build/tests/voice_check.exe . englisch alles
+  deutsch:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bauen
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --parallel --target voice_check
       - name: Deutsches Sprachpaket
         shell: pwsh
         run: |
@@ -31,6 +40,5 @@ jobs:
             try { Add-WindowsCapability -Online -Name "Language.$part~~~de-DE~0.0.1.0" | Out-Null } catch { "FEHLER $part $_" }
             "$part $([int]((Get-Date) - $begin).TotalSeconds) s"
           }
-          'Speech','Speech_OneCore' | % { $r = $_; 'Recognizers','Voices' | % { Get-ChildItem "HKLM:\SOFTWARE\Microsoft\$r\$_\Tokens" -ErrorAction SilentlyContinue | % Name } }
       - name: Alle Befehle vorlesen und erkennen
-        run: build/tests/voice_check.exe . deutsch
+        run: build/tests/voice_check.exe . deutsch alles
