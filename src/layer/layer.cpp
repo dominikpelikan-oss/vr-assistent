@@ -7,6 +7,7 @@
 #include <openxr/openxr_loader_negotiation.h>
 
 #include <condition_variable>
+#include <future>
 #include <cstring>
 #include <memory>
 #include <shared_mutex>
@@ -156,8 +157,9 @@ private:
     }
 
     void work() {
+        auto shaders = std::async(std::launch::async, HandRenderer::prepare);
         auto mesh = std::make_unique<HandMesh>(buildHandMesh());
-        HandRenderer::prepare();  // erst danach gilt das Modell als fertig, siehe render()
+        shaders.get();  // erst danach gilt das Modell als fertig, siehe render()
         uint64_t stamp = configTimestamp();
         std::unique_lock lock(m_mutex);
         m_mesh = std::move(mesh);

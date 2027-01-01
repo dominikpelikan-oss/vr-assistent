@@ -36,6 +36,9 @@ int main(int argc, char** argv) {
     const int frames = argc > 1 ? std::atoi(argv[1]) : 90;
     if (argc > 2) g_out = std::fopen(argv[2], "w");
     if (!g_out) return 3;
+    // Wie iRacing beim Laden: Die ersten Bilder kommen langsam.
+    const char* loading = std::getenv("SIM_LOADING_MS");
+    const int loadingFrames = 30, loadingPause = loading ? std::atoi(loading) / loadingFrames : 0;
 
     const char* extensions[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
     XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
@@ -181,6 +184,7 @@ int main(int argc, char** argv) {
             EXPECT(target == ownView, "Renderziel verändert (Bild %d)", submitted);
             EXPECT(topology == D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP, "Topologie verändert (Bild %d)", submitted);
             EXPECT(buffer == ownBuffer, "Konstantenpuffer verändert (Bild %d)", submitted);
+            if (submitted < loadingFrames) Sleep(loadingPause);
             if (++submitted == frames) REQUIRE_XR(api.RequestExitSession(session));
         }
         std::fprintf(g_out, "Bilder: %d\n", submitted);

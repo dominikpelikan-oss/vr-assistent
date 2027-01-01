@@ -8,6 +8,7 @@
 #include <imgui.h>
 
 #include <chrono>
+#include <future>
 
 #include "app/menu_session.h"
 #include "app/resource.h"
@@ -75,6 +76,7 @@ private:
     bool m_unsaved = false;
     Clock::time_point m_changedAt{};
 
+    [[maybe_unused]] std::future<void> m_shaders = std::async(std::launch::async, HandRenderer::prepare);  // läuft neben dem Modell
     HandMesh m_mesh = buildHandMesh();
     LeapSource m_leap;
     std::unique_ptr<MenuSession> m_menu;

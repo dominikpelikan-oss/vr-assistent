@@ -108,13 +108,15 @@ check(run(build / "bin" / "VR-Assistent.exe", "--install-layer") == 0, "Einricht
 check((installed / "VrAssistentLayer.dll").exists() and (installed / "VrAssistentLayer.json").exists(), "Dateien liegen im Programmordner")
 
 print("Rennen mit Händen")
-code, text, frames, hands, bad = simulate("rennen", shots="60")
+# Die Hände erscheinen erst, wenn Modell und Shader im Hintergrund fertig sind, daher die Ladezeit.
+code, text, frames, hands, bad = simulate("rennen", shots="80", SIM_LOADING_MS="3000")
 check(code == 0 and text.endswith("OK"), f"iRacing-Attrappe läuft fehlerfrei, Direct3D-Zustand unverändert ({text!r})")
 check(hands > 30, f"Hände in {hands} von {frames} Bildern")
 check(bad == 0, f"{bad} Regelverstöße gegen OpenXR")
 
 print("Laufzeit lehnt die Hand-Ebenen ab")
-code, text, frames, hands, bad = simulate("abgelehnt", MOCK_REJECT="1")
+code, text, frames, hands, bad = simulate("abgelehnt", SIM_LOADING_MS="3000", MOCK_REJECT="1")
+check("mit Händen abgelehnt" in read(app_data / "layer.log"), "Laufzeit hat die Hände wirklich abgelehnt")
 check(code == 0 and frames >= 90 and bad == 0, "Spiel läuft ohne Hände normal weiter")
 
 print("Fremdes OpenXR-Programm")
