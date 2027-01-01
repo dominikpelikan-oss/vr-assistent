@@ -8,7 +8,7 @@ permissions:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 120
     steps:
       - name: Installieren
         shell: pwsh
