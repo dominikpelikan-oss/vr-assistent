@@ -10,7 +10,6 @@ Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine H�
 - **Handschuhe:** Sie tragen die Farbe deines Rennanzugs, folgen Sonnenstand, Wolken und Regen im Spiel und zittern auf Kerbs.
 - **Buttonbox:** Auf Wunsch erscheint dein externes Nummernpad im Cockpit. Funktionen lassen sich per Maus tauschen, neue kommen aus einer Liste oder von dir. Auf den Tasten stehen Werte aus dem Auto, etwa Traktionskontrolle und Bremsbalance.
 - **Arme und Schatten:** Die Ärmel reichen bis zum Ellbogen. Hände und Arme werfen Schatten auf sich selbst, die Buttonbox und das Cockpit.
-- **Sprachbefehle:** Sprechtaste halten und „45 Liter tanken“ oder „linke Reifen“ sagen. Die Antwort steht in der Brille und wird vorgelesen.
 - **Danach:** Nach dem Rennen kommt das Hauptmenü von allein zurück in die Brille. Dafür bleibt das Programm im Infobereich, greift im Rennen aber weder auf Brille noch Sensor zu.
 
 ## Stand der Erprobung
@@ -19,8 +18,9 @@ Der gesamte Ablauf ist mit nachgebauten Gegenstellen automatisch getestet. **An 
 
 ## Wichtig: Anti-Cheat
 
-Im Rennen wird `VrAssistentLayer.dll` in den iRacing-Prozess geladen. Das ist der offizielle OpenXR-Weg für Zusatzbilder. Die Datei hat aber keine Codesignatur, und viele Anti-Cheat-Systeme verlangen eine. Ob iRacing die DLL zulässt, ist ungeklärt.
+Im Rennen wird `VrAssistentLayer.dll` in den iRacing-Prozess geladen. Das ist der offizielle OpenXR-Weg für Zusatzbilder. Die Datei hat aber keine Codesignatur, und iRacings Anti-Cheat (Easy Anti-Cheat) hat in einem anderen Rennspiel eine ähnliche Layer ohne Signatur blockiert. iRacing hat solche Zusätze weder ausdrücklich erlaubt noch verboten.
 
+- Vorher beim iRacing-Support nachfragen, ob die Layer erlaubt ist.
 - Beim ersten Mal **offline mit einer Testfahrt (Test Drive)** ausprobieren, nicht mit einem offiziellen Rennen.
 - Startet iRacing nicht mehr in VR oder meldet sich der Anti-Cheat: im Programm im Reiter **Hände** auf **Layer entfernen** klicken. Danach ist alles wie vorher.
 - Das Hauptmenü in der Brille braucht die Layer nicht und funktioniert unabhängig davon.
@@ -97,7 +97,7 @@ Mit **Herunterschalten** und **Hochschalten** unter der Vorschau im Reiter **Len
 
 ## Nummernpad als Buttonbox
 
-Das Bild des Nummernpads steht im Cockpit genau dort, wo das echte Pad liegt. Gedrückte Tasten leuchten auf, und deine Hände sind davor zu sehen.
+Das Bild des Nummernpads steht im Cockpit genau dort, wo das echte Pad liegt. Gedrückte Tasten leuchten auf, und deine Hände sind davor zu sehen. Die Tasten liegen wie auf dem Seenda-Pad mit 19 Tasten: oben rechts Backspace, darunter − und +, in der untersten Reihe 0, 00 und Punkt.
 
 ### Funktionen tauschen und hinzufügen
 
@@ -105,7 +105,7 @@ Alles im Reiter **Buttonbox**:
 
 - **Tauschen:** Funktion mit der Maus auf eine andere Taste ziehen. Sie nimmt ihre Wirkung mit, in iRacing musst du nichts ändern.
 - **Neu:** Taste anklicken oder auf dem Pad drücken, dann **Funktion wählen**. Lag dort schon eine, kommt sie in die Ablage. Name und Farbe kannst du jederzeit ändern.
-- **Ablage:** Platz für 10 Funktionen, die gerade keine Taste haben. Von dort ziehst du sie zurück auf das Pad.
+- **Ablage:** Platz für 9 Funktionen, die gerade keine Taste haben. Von dort ziehst du sie zurück auf das Pad.
 
 | Art | Was in iRacing zu tun ist |
 |---|---|
@@ -136,38 +136,12 @@ Am besten im stehenden Auto in der Box, denn die Tasten wirken dabei auch in iRa
 
 Ohne Sensor geht es mit denselben Tasten wie beim Lenkrad oder mit den Reglern im Reiter. Gut zu wissen:
 
-- Unterstützt wird das übliche Nummernpad mit 17 Tasten. Weicht der Tastenabstand ab, hilft „Größe“.
+- Weicht der Tastenabstand ab, hilft „Größe“.
+- **00** hat keinen eigenen Tastencode, sondern schickt zweimal schnell die 0. Am Tempo erkennt das Programm, welche Taste es war. Ob das mit deinem Pad klappt, siehst du im Reiter **Buttonbox**: 00 drücken, dann muss dort 00 ausgewählt sein. Liegt auf 00 eine Funktion, wirkt die 0 im Rennen etwa eine Zwanzigstelsekunde später. Ohne Funktion bleibt 00 eine doppelte 0.
+- **Backspace** ist für Windows dieselbe Taste wie die Rücktaste deiner Tastatur. Liegt eine Funktion darauf, lösen im Rennen beide sie aus.
 - Die Num-Lampe sollte an sein. Ist sie aus, hält Windows die Ziffern für Pfeiltasten.
 - Zahlen in iRacing besser mit der oberen Ziffernreihe tippen: Auf dem Pad kommt sonst die Taste der Funktion an.
 - Hat deine Tastatur selbst einen Nummernblock, leuchten die Tasten auch bei ihm auf. Ebenso meldet sich Enter bei beiden Enter-Tasten.
-
-## Sprachbefehle
-
-Alles im Reiter **Sprache**. Du hältst eine Sprechtaste, sagst den Befehl und lässt los. Oben in der Scheibe steht erst „Ich höre ...“, dann das Ergebnis, auf Wunsch wird es vorgelesen.
-
-1. **Sprechtaste festlegen:** auf **Knopf wählen** klicken und den Knopf am Lenkrad drücken. Nimm einen, der in iRacing noch nichts auslöst, denn iRacing bekommt ihn ebenfalls. Oder im Reiter **Buttonbox** die Funktion **Sprachbefehl** auf eine Taste des Nummernpads legen.
-2. **Ausprobieren:** den Knopf **Hier halten und sprechen** gedrückt halten. Ohne iRacing wird nichts ausgeführt, du siehst nur, was verstanden wurde.
-
-| Wofür | Was du sagen kannst |
-|---|---|
-| Tanken | „45 Liter“, „45 Liter tanken“, „5 Liter mehr“, „10 Liter weniger“, „volltanken“, „nicht tanken“ |
-| Reifen | „alle Reifen“, „keine Reifen“, „linke Reifen“, „rechte Reifen“, „vordere Reifen“, „hintere Reifen“, „nur vorne links“ |
-| Sonst an der Box | „Scheibe reinigen“, „keine Scheibe“, „Schnellreparatur“, „keine Schnellreparatur“, „kein Service“ |
-| Fragen | „Was ist gewählt?“, „Wie viel Sprit?“ |
-| Anzeigen in iRacing | „zeige Zeiten“, „Platz“, „Abstand“, „Sprit“, „Reifen“, „Box“, „Auto“, „Spiegel“ oder „Funk“, immer mit „zeige“ davor |
-| Buttonbox | der Name jeder Funktion, die dort liegt, auch in der Ablage: „TC plus“, „Bremse vorne“, „Pit Limiter“ oder kurz „Limiter“ |
-| VR-Assistent | „Hände aus“, „Hände an“, „Buttonbox aus“, „Buttonbox an“ |
-
-Gut zu wissen:
-
-- Die Reifen gelten immer genau so, wie du sie nennst: „linke Reifen“ wählt die rechten ab.
-- Nach einem Boxenbefehl liest das Programm in iRacing nach, was dort wirklich gewählt ist, und nennt das.
-- Versteht es etwas nur ungefähr, tut es nichts und sagt „Nicht verstanden“.
-- Ganze Sätze versteht es besser als einzelne kurze Wörter: lieber „Scheibe reinigen“ als „Scheibe“.
-- Laute Umgebung führt zu Hörfehlern. Am besten geht es mit dem Mikrofon eines Headsets. Achte auf die Antwort, besonders bei Litern.
-- **Starter** und **Zündung** gehen mit Absicht nicht per Sprache.
-- Das Mikrofon ist nur offen, solange du die Sprechtaste hältst. Erkannt wird auf deinem Rechner, nichts geht ins Internet.
-- Nötig ist die deutsche Spracherkennung von Windows. Fehlt sie, steht das im Reiter: Windows-Einstellungen → Zeit und Sprache → Sprache und Region → Deutsch → Sprachoptionen → „Spracherkennung“ laden.
 
 ## Tasten
 
@@ -202,9 +176,6 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 | Hände bewegen sich am Lenkrad nicht mehr | Der Sensor sieht sie nicht. Im Programm steht unter „Hände in iRacing“, wie viele er gerade erkennt. |
 | Getauschte oder neue Funktionen wirken nicht | Läuft der VR-Assistent? iRacing und er müssen mit denselben Rechten laufen, also beide nicht „als Administrator“. |
 | Buttonbox ist nicht zu sehen | im Reiter „Buttonbox“ einschalten, dann rechts unten neben dem Lenkrad suchen oder neu ausrichten |
-| „Nicht verstanden“ kommt oft | im Reiter „Sprache“ das richtige Mikrofon wählen und beim Ausprobieren auf den Balken achten. Erst sprechen, wenn „Ich höre ...“ erscheint |
-| Mikrofon liefert keinen Ton | Windows-Einstellungen → Datenschutz und Sicherheit → Mikrofon: „Desktop-Apps den Zugriff erlauben“ einschalten |
-| „iRacing hat das nicht übernommen“ | Du musst im Auto sitzen. Manche Serien erlauben zum Beispiel keinen Reifenwechsel |
 | Schatten stören oder kosten zu viel Leistung | im Reiter „Hände“ „Schatten“ senken, 0 schaltet sie ab |
 | Zwei Paar Hände am Lenkrad | in iRacing unter Options → Graphics die Arme des Fahrers abschalten |
 | Hände flackern oder verschwinden im Rennen, obwohl der Status „aktiv“ meldet | in `Dokumente\iRacing\rendererDX11OpenXR.ini` bei geschlossener Simulation den Wert `DepthLayerExtensionEnabled=0` setzen (Empfehlung von OpenKneeboard für Zusatzbilder). Dann gibt es kein Tiefenbild mehr, das Lenkrad muss von Hand ausgerichtet werden. |
@@ -233,15 +204,13 @@ ctest --test-dir build -C Release
 
 | Ordner | Inhalt |
 |---|---|
-| `src/core` | Mathematik, Handmodell, Lenkräder, Greifen und Schalten, Lenkradsuche, Selbstkalibrierung, Licht, Erschütterungen, Schatten, Nummernpad, Sprachbefehle, Telemetrie, Einstellungen (plattformunabhängig, unter Linux testbar) |
+| `src/core` | Mathematik, Handmodell, Lenkräder, Greifen und Schalten, Lenkradsuche, Selbstkalibrierung, Licht, Erschütterungen, Schatten, Nummernpad, Telemetrie, Einstellungen (plattformunabhängig, unter Linux testbar) |
 | `src/win` | Ultraleap-Anbindung, Direct3D-Renderer, OpenXR-Bausteine, genutzt von Programm und Layer |
 | `src/layer` | OpenXR-Layer für iRacing |
-| `src/app` | Programm: Menü-Sitzung, Fensteraufnahme, Sprachsteuerung, Oberfläche |
+| `src/app` | Programm: Menü-Sitzung, Fensteraufnahme, Oberfläche |
 | `tools` | erzeugt die Handschuh-Texturen (`res/glove_textures.bin`) aus den Materialscans |
 | `tests` | Kern-Tests sowie nachgebaute Laufzeit, Sensor und iRacing-Attrappe |
 
 `hand_preview <Ordner>` zeichnet die Handschuhe aus mehreren Blickwinkeln, bei verschiedenem Licht und an beiden hinterlegten Lenkrädern sowie Buttonbox und Anleitungstafel, ganz ohne Brille und Sensor.
-
-`voice_check <Ordner> deutsch` liest alle Sprachbefehle mit der Stimme von Windows vor und prüft, ob die Spracherkennung sie versteht. Das braucht das deutsche Sprachpaket.
 
 `tests/e2e.py <Build> <Ausgabe> [Abschnitt ...]` spielt den ganzen Ablauf durch oder nur einzelne Abschnitte. Das Skript verändert Registry und Programmordner und gehört deshalb nur auf Wegwerf-Systeme. GitHub Actions führt es bei jedem Push aus und legt das fertige Programm als Artefakt `VR-Assistent` ab.

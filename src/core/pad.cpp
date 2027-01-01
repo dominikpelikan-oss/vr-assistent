@@ -5,7 +5,6 @@
 #include <charconv>
 #include <cmath>
 
-#include "core/pit.h"
 #include "core/telemetry.h"
 
 namespace vra {
@@ -17,9 +16,9 @@ constexpr PadKey key(const char* name, float column, float row, float columns = 
     return {name, (column + columns * 0.5f - 2) * kPadPitch, (2.5f - row - rows * 0.5f) * kPadPitch, columns * kPadPitch, rows * kPadPitch};
 }
 constexpr std::array<PadKey, kPadKeys> kKeys{
-    key("0", 0, 4, 2), key("1", 0, 3), key("2", 1, 3), key("3", 2, 3), key("4", 0, 2), key("5", 1, 2),
-    key("6", 2, 2), key("7", 0, 1), key("8", 1, 1), key("9", 2, 1), key(",", 2, 4), key("Enter", 3, 3, 1, 2),
-    key("+", 3, 1, 1, 2), key("-", 3, 0), key("*", 2, 0), key("/", 1, 0), key("Num", 0, 0)};
+    key("0", 0, 4), key("1", 0, 3), key("2", 1, 3), key("3", 2, 3), key("4", 0, 2), key("5", 1, 2),
+    key("6", 2, 2), key("7", 0, 1), key("8", 1, 1), key("9", 2, 1), key(".", 2, 4), key("Enter", 3, 3, 1, 2),
+    key("+", 3, 2), key("-", 3, 1), key("*", 2, 0), key("/", 1, 0), key("Num", 0, 0), key("00", 1, 4), key("Back space", 3, 0)};
 
 Vec3 keyOffset(int index, float scale) {
     const PadKey& k = kKeys[static_cast<size_t>(std::clamp(index, 0, kPadKeys - 1))];
@@ -47,23 +46,25 @@ struct Normal {
 float degrees(float rad) { return rad * 180 / kPi; }
 
 // Windows-Tastencodes
-constexpr int kNumLock = 0x90, kSpace = 0x20, kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28, kF1 = 0x70, kF13 = 0x7C;
+constexpr int kBackspace = 0x08, kNumLock = 0x90, kSpace = 0x20, kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28, kF1 = 0x70, kF13 = 0x7C;
 // F13 bis F24 gibt es auf kaum einer Tastatur, also sind sie frei. Ob iRacing sie annimmt, ist
 // ungeklärt, deshalb kommen sie erst dran, wenn alle Tasten des Pads vergeben sind.
 constexpr int kExtraSignals = 12;
 // Reihenfolge, in der Tasten ohne Funktion ihr Signal abgeben: zuerst die, mit denen iRacing ab Werk
 // nicht das Replay steuert, Enter zuletzt.
 constexpr int kSpare[] = {kPadDivide, kPadTimes, kPadMinus, kPadPlus, 9, 2, 0, kPadComma, 8, 7, 6, 5, 4, 3, 1, kPadEnter};
-static_assert(std::size(kSpare) == kPadKeys - 1);
-constexpr std::array<int, kPadKeys> kOwn{0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6E, 0x0D, 0x6B, 0x6D, 0x6A, 0x6F, kNumLock};
+static_assert(std::size(kSpare) == kPadNumLock);
+constexpr std::array<int, kPadKeys> kOwn{0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6E, 0x0D, 0x6B, 0x6D, 0x6A, 0x6F, kNumLock, 0, kBackspace};
 // Jede Funktion, ob auf dem Pad oder in der Ablage, muss ein eigenes Signal finden.
-static_assert(kPadKeys - 1 + kExtraSignals >= kPadSlots);
+static_assert(kPadNumLock + kExtraSignals >= kPadSlots);
 
 // Gehört das Signal zu denen, die das Programm selbst verteilt?
 bool pooled(int signal) {
-    return (signal >= kF13 && signal < kF13 + kExtraSignals) ||
-           (signal != kNumLock && std::find(kOwn.begin(), kOwn.end(), signal) != kOwn.end());
+    return (signal >= kF13 && signal < kF13 + kExtraSignals) || std::find(kOwn.begin(), kOwn.begin() + kPadNumLock, signal) != kOwn.begin() + kPadNumLock;
 }
+// Num schaltet die Num-Lampe um, und mit Backspace löscht man in iRacing Text. Das darf weder eine andere Taste
+// auslösen noch eine Funktion, die auf ihnen liegt.
+bool reserved(int signal) { return signal == kNumLock || signal == kBackspace; }
 int holder(const PadConfig& pad, int signal) {
     for (int i = 0; i < kPadSlots; ++i) {
         if (pad.buttons[i].signal == signal) return i;
@@ -71,18 +72,23 @@ int holder(const PadConfig& pad, int signal) {
     return -1;
 }
 
-constexpr char kStop[] = "Boxenstopp (wirkt sofort)", kViews[] = "Anzeigen und Auto (Werkstasten von iRacing)",
-               kCar[] = "Einmal in iRacing festlegen", kOwnGroup[] = "VR-Assistent", kChats[] = "Chat-Makros (wirkt sofort)";
+enum Broadcast { kChatCommand = 8, kPitCommand = 9 };
+enum Pit { kPitClear = 0, kPitWindshield, kPitFuel, kPitLeftFront, kPitRightFront, kPitLeftRear, kPitRightRear,
+           kPitClearTires, kPitFastRepair, kPitClearWindshield, kPitClearFastRepair, kPitClearFuel };
+enum PitFlag { kLeftTires = 0x01 | 0x04, kRightTires = 0x02 | 0x08, kAllTires = 0x0F, kFuelFill = 0x10, kWindshieldFlag = 0x20, kFastRepairFlag = 0x40 };
+
+constexpr char kPit[] = "Boxenstopp (wirkt sofort)", kViews[] = "Anzeigen und Auto (Werkstasten von iRacing)",
+               kCar[] = "Einmal in iRacing festlegen", kChats[] = "Chat-Makros (wirkt sofort)";
 constexpr PadFunction kCatalog[] = {
-    {kStop, "Tanken", "an- und abwählen", 2, 0, kPadFuel, kPadPitFuel},
-    {kStop, "Tanken +5 L", "5 Liter mehr", 2, 0, kPadFuelMore, kPadPitFuel},
-    {kStop, "Tanken −5 L", "5 Liter weniger", 2, 0, kPadFuelLess, kPadPitFuel},
-    {kStop, "Alle Reifen", "an- und abwählen", 6, 0, kPadTires, kPadPitTires},
-    {kStop, "Reifen links", "an- und abwählen", 6, 0, kPadTiresLeft, kPadPitTiresLeft},
-    {kStop, "Reifen rechts", "an- und abwählen", 6, 0, kPadTiresRight, kPadPitTiresRight},
-    {kStop, "Scheibe", "Scheibe reinigen an- und abwählen", 3, 0, kPadWindshield, kPadPitWindshield},
-    {kStop, "Fast Repair", "Schnellreparatur an- und abwählen", 1, 0, kPadFastRepair, kPadPitRepair},
-    {kStop, "Kein Service", "alles abwählen", 0, 0, kPadClearPit, 0},
+    {kPit, "Tanken", "an- und abwählen", 2, 0, kPadFuel, kPadPitFuel},
+    {kPit, "Tanken +5 L", "5 Liter mehr", 2, 0, kPadFuelMore, kPadPitFuel},
+    {kPit, "Tanken −5 L", "5 Liter weniger", 2, 0, kPadFuelLess, kPadPitFuel},
+    {kPit, "Alle Reifen", "an- und abwählen", 6, 0, kPadTires, kPadPitTires},
+    {kPit, "Reifen links", "an- und abwählen", 6, 0, kPadTiresLeft, kPadPitTiresLeft},
+    {kPit, "Reifen rechts", "an- und abwählen", 6, 0, kPadTiresRight, kPadPitTiresRight},
+    {kPit, "Scheibe", "Scheibe reinigen an- und abwählen", 3, 0, kPadWindshield, kPadPitWindshield},
+    {kPit, "Fast Repair", "Schnellreparatur an- und abwählen", 1, 0, kPadFastRepair, kPadPitRepair},
+    {kPit, "Kein Service", "alles abwählen", 0, 0, kPadClearPit, 0},
 
     {kViews, "Zeiten", "Lap Timing, F1", 0, kF1, 0, 0},
     {kViews, "Platz", "Standings, F2", 0, kF1 + 1, 0, 0},
@@ -124,8 +130,6 @@ constexpr PadFunction kCatalog[] = {
     {kCar, "Blick links", "Look Left", 0, 0, 0, 0},
     {kCar, "Blick rechts", "Look Right", 0, 0, 0, 0},
     {kCar, "VR Mitte", "Recenter Head Mounted Display", 6, 0, 0, 0},
-
-    {kOwnGroup, "Sprachbefehl", "Halten und sprechen, siehe Reiter Sprache", 6, 0, kPadTalk, 0},
 
     {kChats, "Chat 1", "Auto Chat 1", 0, 0, kPadChat + 1, 0}, {kChats, "Chat 2", "Auto Chat 2", 0, 0, kPadChat + 2, 0},
     {kChats, "Chat 3", "Auto Chat 3", 0, 0, kPadChat + 3, 0}, {kChats, "Chat 4", "Auto Chat 4", 0, 0, kPadChat + 4, 0},
@@ -256,11 +260,12 @@ PadTexts padTexts(const PadConfig& pad, const DashState& dash) {
 
 bool padUsed(const PadConfig& pad, int slot) {
     const PadButton& b = pad.buttons[slot];
-    return !b.label.empty() || b.command != 0 || (b.signal != 0 && b.signal != kNumLock && !pooled(b.signal));
+    return !b.label.empty() || b.command != 0 || (b.signal != 0 && !reserved(b.signal) && !pooled(b.signal));
 }
 
 bool padReplaced(const PadConfig& pad, int key) {
-    return pad.buttons[key].command != 0 || pad.buttons[key].signal != padOwnSignal(key);
+    // Trägt 00 eine Funktion, muss das Programm auch die 0 selbst schicken: Erst mit Verzögerung steht fest, welche es war.
+    return pad.buttons[key].command != 0 || pad.buttons[key].signal != padOwnSignal(key) || (key == 0 && padUsed(pad, kPadDoubleZero));
 }
 
 bool padNeedsBinding(const PadButton& button) { return button.command == 0 && pooled(button.signal); }
@@ -268,12 +273,11 @@ bool padNeedsBinding(const PadButton& button) { return button.command == 0 && po
 void normalizePad(PadConfig& pad) {
     PadButton* const all = pad.buttons;
     for (int i = 0; i < kPadSlots; ++i) {
-        // Befehle brauchen kein Signal. Die Num-Taste schaltet die Num-Lampe um: Das darf weder eine
-        // andere Taste auslösen noch eine Funktion, die auf ihr liegt.
-        const bool plainNumLock = i == kPadNumLock && !padUsed(pad, i);
-        if (plainNumLock) {
-            all[i].signal = kNumLock;
-        } else if (all[i].command != 0 || all[i].signal == kNumLock || (i >= kPadKeys && !padUsed(pad, i))) {
+        // Befehle brauchen kein Signal, freie Plätze in der Ablage und die freie 00 haben keins.
+        const bool unused = !padUsed(pad, i);
+        if (unused && i < kPadKeys && reserved(padOwnSignal(i))) {
+            all[i].signal = padOwnSignal(i);
+        } else if (all[i].command != 0 || reserved(all[i].signal) || (unused && (i >= kPadKeys || i == kPadDoubleZero))) {
             all[i].signal = 0;
         }
     }
@@ -358,7 +362,7 @@ std::vector<SimMessage> padMessages(int command, const PitState& pit) {
         return out;
     };
     const auto fuel = [&](int liters) {
-        const int amount = std::clamp(static_cast<int>(std::lround(clampf(pit.fuelLiters, 0, 500))) + liters, 1, kMostFuel);
+        const int amount = std::clamp(static_cast<int>(std::lround(clampf(pit.fuelLiters, 0, 500))) + liters, 1, 500);
         return std::vector<SimMessage>{{kPitCommand, kPitFuel, amount}};
     };
     switch (command) {

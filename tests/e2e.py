@@ -224,7 +224,8 @@ if wanted("buttonbox"):
 
 if wanted("tausch"):
     print("Getauschte und neue Funktionen")
-    # 4 und 5 getauscht, auf 8 die Werkstaste F3, auf 1 ein Boxenbefehl, 2 wie aufgedruckt.
+    # 4 und 5 getauscht, auf 8 die Werkstaste F3, auf 1 ein Boxenbefehl, 2 wie aufgedruckt. Auf 00 liegt eine
+    # Funktion, die das Signal einer freien Taste bekommt (/), daneben muss die 0 eine 0 bleiben.
     configure(config + """pad_enabled = 1
 pad_size_percent = 200
 pad_4_label = ABS
@@ -237,14 +238,15 @@ pad_8_signal = 114
 pad_1_label = Reifen links
 pad_1_command = 5
 pad_2_label = Licht
+pad_doublezero_label = Funk
 """)
     app = start(build / "bin" / "VR-Assistent.exe", "--tray", MOCK_NAME="tausch_app")
     check(wait_for(lambda: "gestartet" in read(app_data / "app.log"), 20), "Programm läuft im Infobereich")
-    code, text, frames, hands, bad = simulate("tausch", frames=150, shots="50,64", SIM_LOADING_MS="4000", SIM_CAR="bmwm4gt3",
-                                              SIM_KEYS="101,100,104,97,98")
+    code, text, frames, hands, bad = simulate("tausch", frames=182, shots="50,64", SIM_LOADING_MS="4000", SIM_CAR="bmwm4gt3",
+                                              SIM_KEYS="101,100,104,97,98,00,96")
     received = dict(line.split(":", 1) for line in text.splitlines() if ":" in line)
-    print("          gedrückt: 5 4 8 1 2, angekommen:", received)
-    expected = "100 100- 101 101- 114 114- 98 98-"
+    print("          gedrückt: 5 4 8 1 2 00 0, angekommen:", received)
+    expected = "100 100- 101 101- 114 114- 98 98- 111 111- 96 96-"
     check(received.get("Nachrichten", "").split() == expected.split(), "iRacing bekommt die Tasten der getauschten Funktionen")
     if not wine:  # Wine reicht Rohdaten weiter, bevor ein Programm die Taste ersetzen kann
         check(received.get("Rohdaten", "").split() == expected.split(), "auch in den Rohdaten der Tastatur")
@@ -253,35 +255,6 @@ pad_2_label = Licht
     check(loose < 0.00002 and held > 0.0002, f"die wirklich gedrückte Taste leuchtet ({loose:.3%} des Bildes vorher, {held:.3%} gedrückt)")
     check(code == 0 and bad == 0, "auch damit keine Fehler")
     stop(app, "VR-Assistent.exe")
-
-if wanted("sprache"):
-    print("Sprachsteuerung")
-    # Die echte Steuerung mit einer Erkennung, die vorgegebene Sätze "hört" (tests/voice_flow.cpp).
-    configure(config + "hands_enabled = 0\n")
-    result = out / "sprache_ablauf.txt"
-    wish, halt = out / "sprache_foto", out / "sprache_halt"
-    for file in (result, wish, halt):
-        file.unlink(missing_ok=True)
-    flow = start(tests / "voice_flow.exe", win(result), win(wish), win(halt))
-    code, text, frames, hands, bad = simulate("sprache", frames=100000, SIM_CAR="bmwm4gt3", SIM_LISTEN="1", MOCK_STILL="1", SIM_STOP=win(halt), MOCK_PHOTO=win(wish))
-    check(flow.wait(60) == 0, "Ablauf ist durchgelaufen")
-    heard = dict(line.split(" -> ", 1) for line in read(result).splitlines() if " -> " in line)
-    for said, answer in {"fünfundvierzig Liter": "Tanken: 45 Liter", "fünf Liter mehr": "Tanken: 50 Liter", "volltanken": "Tanken: 110 Liter", "linke Reifen": "Linke Reifen",
-                         "was ist gewählt": "Gewählt: 110 Liter, Linke Reifen", "wie viel Sprit": "Im Tank: 30 Liter", "TC plus": "TC +",
-                         "genuscheltes Reifen": "Nicht verstanden", "Hände aus": "Hände aus"}.items():
-        check(heard.get(said) == answer, f'"{said}": {heard.get(said)}')
-    received = dict(line.split(":", 1) for line in text.splitlines() if ":" in line)
-    check(received.get("Befehle", "").split() == ["9/2/45", "9/2/50", "9/2/120", "9/7/0", "9/3/0", "9/5/0"], f"iRacing bekommt genau diese Befehle ({received.get('Befehle', '').strip()})")
-    check("107 107-" in received.get("Nachrichten", ""), "und die Taste der Funktion")
-    check("Hände: aus" in read(result), "das Programm blendet die Hände aus")
-    spoken = [line.split(": ", 1)[1] for line in read(result).splitlines() if line.startswith("vorgelesen: ")]
-    check(spoken == list(heard.values()), "jede Antwort wird vorgelesen")
-    green, blue = lambda r, g, b: g > 110 and r < 0.5 * g and b < 0.65 * g, lambda r, g, b: b > 130 and r < 0.45 * b and g < 0.75 * b
-    listening, answer, after = (out / f"sprache_{n}.bmp" for n in ("hoert", "antwort", "danach"))
-    check(pixel_share(listening, blue) > 0.0002 and pixel_share(answer, green) > 0.0002,
-          f"Schilder \"Ich höre\" und Antwort stehen in der Brille ({pixel_share(listening, blue):.2%} und {pixel_share(answer, green):.2%} farbig)")
-    check(after.exists() and pixel_share(after, green) == 0 == pixel_share(after, blue), "und verschwinden wieder")
-    check(code == 0 and bad == 0, "keine Fehler")
 
 if wanted("abgelehnt"):
     print("Laufzeit lehnt die Hand-Ebenen ab")
@@ -379,6 +352,9 @@ if wanted("schatten"):
                                                   MOCK_STILL="1")
         shots[name] = out / f"schatten_{name}_40.bmp"
         check(code == 0 and bad == 0 and hands > 20, f"{name}: keine Fehler, Hände in {hands} von {frames} Bildern")
+        # So lange hält die Layer den Spiel-Thread auf. Ohne Grafikkarte zeichnet die CPU nebenher, das verfälscht nach oben.
+        spent = sorted(map(int, re.findall(r"Layer +(\d+) us .*Haende 2", read(app_data / "testfahrt.txt"))))
+        print(f"          Zeit im Spiel je Bild: {spent[len(spent) // 2] if spent else '?'} Mikrosekunden (Mitte aus {spent})")
     darker, brighter = brightness_change(shots["aus"], shots["an"])
     check(min(darker) > 0.003 and max(brighter) < 0.0002, f"verdunkeln nur, in beiden Augen ({darker[0]:.2%} und {darker[1]:.2%} dunkler, {max(brighter):.3%} heller)")
     alone, brighter = brightness_change(shots["ohne_tiefe_aus"], shots["ohne_tiefe"])

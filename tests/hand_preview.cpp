@@ -409,7 +409,7 @@ int main(int argc, char** argv) {
     const std::pair<const char*, int> labels[kPadKeys] = {
         {"Boxenfunk", 0}, {"TC −", 3}, {"ABS −", 4}, {"Bremse hinten", 1}, {"TC +", 3}, {"ABS +", 4}, {"Bremse vorne", 1},
         {"Licht", 0}, {"Licht-hupe", 0}, {"Wischer", 0}, {"Box-stopp", 6}, {"Starter", 2}, {"Pit Limiter", 5}, {"Blick zurück", 0},
-        {"Black Box", 0}, {"Zündung", 1}, {"", 0}};
+        {"Black Box", 0}, {"Zündung", 1}, {"", 0}, {"VR Mitte", 6}, {"Kein Service", 0}};
     for (int i = 0; i < kPadKeys; ++i) pad.buttons[i] = {labels[i].first, labels[i].second};
     savePad(pad, 1u << kPadPlus | 1u << 4 | 1u << 9, "buttonbox");
     DashState dash;

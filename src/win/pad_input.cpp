@@ -9,6 +9,7 @@ uint32_t pressedPadKeys() {
     const bool numLock = GetKeyState(VK_NUMLOCK) & 1;
     uint32_t mask = 0;
     for (int i = 0; i < kPadKeys; ++i) {
+        if (!padOwnSignal(i)) continue;
         bool down = GetAsyncKeyState(padOwnSignal(i)) & 0x8000;
         if (!numLock && i <= kPadComma) down = down || (GetAsyncKeyState(kArrows[i]) & 0x8000);
         if (down) mask |= 1u << i;

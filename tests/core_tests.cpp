@@ -20,9 +20,9 @@
 #include "core/road_shake.h"
 #include "core/shadow.h"
 #include "core/telemetry.h"
-#include "core/voice.h"
 #include "core/wheel.h"
 #include "core/wheel_finder.h"
+#include "core/zero_key.h"
 #include "depth_scene.h"
 #include "test_hands.h"
 
@@ -230,101 +230,6 @@ static void testShadow() {
         const Vec3 c = clip(m, hand.palm - sunny.direction * 0.15f);
         CHECK(std::fabs(c.x) < 1 && std::fabs(c.y) < 1);
     }
-}
-
-static void testVoice() {
-    PadConfig pad;
-    const auto named = [](const char* label) {
-        const auto all = padCatalog();
-        return *std::find_if(all.begin(), all.end(), [&](const PadFunction& f) { return std::string_view(f.label) == label; });
-    };
-    int slot = 0;
-    for (const char* label : {"TC +", "TC −", "TC 2 +", "Pit Limiter", "Starter", "Zündung", "Sprechen", "Chat 1", "Tanken +5 L", "Sprachbefehl", "Reifen"}) {
-        CHECK(placePad(pad, slot++, named(label)));
-    }
-    CHECK(pad.buttons[9].command == kPadTalk && padReplaced(pad, 9) && !padNeedsBinding(pad.buttons[9]));
-    const std::vector<VoicePhrase> phrases = voicePhrases(pad);
-    const auto find = [&](std::string_view text) { return findVoiceCommand(phrases, text); };
-    // Jeder Satz führt zu seinem Befehl, keiner kommt doppelt vor.
-    for (const VoicePhrase& p : phrases) {
-        std::string text = p.text;
-        if (const size_t at = text.find('#'); at != std::string::npos) text.replace(at, 1, "fünfundvierzig");
-        const auto c = find(text);
-        CHECK(c && c->action == p.command.action && c->signal == p.command.signal && c->command == p.command.command);
-        CHECK(c && (p.text.find('#') == std::string::npos || c->value == 45));
-        CHECK(std::count_if(phrases.begin(), phrases.end(), [&](const VoicePhrase& q) { return q.text == p.text; }) == 1);
-        CHECK(!voiceMeaning(p.command).empty());
-    }
-    // Zahlen: jede Sprechweise gehört zu genau einer.
-    for (int n = 1; n <= kVoiceLargest; ++n) {
-        CHECK(!numberWords(n).empty());
-        for (const std::string& word : numberWords(n)) CHECK(find(word + " Liter")->value == n);
-        CHECK(find(std::to_string(n) + " Liter tanken")->value == n);
-    }
-    for (const std::string& text : voiceNumbers()) {
-        const auto c = find("Tanke " + text + " Liter");
-        std::string together = text;
-        std::erase(together, ' ');
-        CHECK(c && find(together + " Liter")->value == c->value);
-    }
-    CHECK(find("vier und neunzig Liter")->value == 94 && find("hundert fünf und vierzig Liter mehr")->value == 145 && find("ein hundert Liter")->value == 100);
-    CHECK(find("Limiter")->signal == find("Pit Limiter")->signal);
-    CHECK(voiceTrusted(*find("alle Reifen"), 0.4f) && !voiceTrusted(*find("alle Reifen"), 0.1f) && !voiceTrusted(*find("zehn Liter"), 0.25f) && voiceTrusted(*find("zehn Liter"), 0.35f));
-    CHECK(find("te ce plus")->signal == pad.buttons[0].signal && find("T C minus")->signal == pad.buttons[1].signal && find("batten box aus")->action == VoiceAction::Pad);
-    CHECK(numberWords(17)[0] == "siebzehn" && numberWords(66)[0] == "sechsundsechzig" && numberWords(101)[0] == "hunderteins" && numberWords(71)[0] == "einundsiebzig");
-    CHECK(numberWords(0).empty() && numberWords(201).empty() && !find("201 Liter") && !find("Liter") && !find("") && !find("viele Liter"));
-    CHECK(find("Alle Reifen")->value == 15 && find("KEINE REIFEN")->value == 0 && find("Hände aus")->value == 0 && find("HÄNDE AN")->value == 1);
-    CHECK(find("TC plus")->signal == pad.buttons[0].signal && find("TC minus")->signal == pad.buttons[1].signal && find("TC zwei plus")->signal == pad.buttons[2].signal);
-    CHECK(find("Pit Limiter")->signal == pad.buttons[3].signal && find("Chat eins")->command == kPadChat + 1 && find("zeige Reifen")->signal == 0x74);
-    for (const char* text : {"Starter", "Zündung", "Sprechen", "Sprachbefehl", "Reifen alle", "alle Reifen bitte"}) CHECK(!find(text));
-    CHECK(find("Reifen")->action == VoiceAction::Press);
-
-    // Wirkung im Auto: iRacing übernimmt die Nachrichten (nachgebildet), die Antwort nennt den wirklichen Stand.
-    DashState dash;
-    dash.pitKnown = true;
-    dash.fuelLiters = 30, dash.fuelShare = 0.25f;
-    dash.pit = {0x10 | 0x03, 20};
-    const auto say = [&](std::string_view text) {
-        const DashState before = dash;
-        for (const SimMessage& m : voiceMessages(*find(text), dash)) {
-            int& s = dash.pit.services;
-            CHECK(m.type == 9 || m.type == 8);
-            if (m.type != 9) continue;
-            if (m.mode == 0) s = 0;
-            if (m.mode == 1) s |= 0x20;
-            if (m.mode == 2) s |= 0x10, dash.pit.fuelLiters = std::min(static_cast<float>(m.value), 120.0f);
-            if (m.mode >= 3 && m.mode <= 6) s |= 1 << (m.mode - 3);
-            if (m.mode == 7) s &= ~0x0F;
-            if (m.mode == 8) s |= 0x40;
-            if (m.mode == 9) s &= ~0x20;
-            if (m.mode == 10) s &= ~0x40;
-            if (m.mode == 11) s &= ~0x10;
-        }
-        CHECK(voiceDone(*find(text), before, dash));
-        return voiceAnswer(*find(text), before, dash);
-    };
-    CHECK(say("fünfundvierzig Liter") == "Tanken: 45 Liter" && dash.pit.services == 0x13);
-    CHECK(say("zehn Liter mehr") == "Tanken: 55 Liter" && say("fünf Liter weniger") == "Tanken: 50 Liter");
-    CHECK(say("volltanken") == "Tanken: 120 Liter" && say("hundertfünfzig Liter") == "Tanken: 120 Liter" && say("zehn Liter mehr") == "Tanken: 120 Liter");
-    CHECK(say("linke Reifen") == "Linke Reifen" && (dash.pit.services & 15) == 5 && say("nur hinten rechts") == "Reifen hinten rechts");
-    CHECK(say("alle Reifen") == "Alle Reifen" && say("Scheibe") == "Scheibe reinigen" && say("Schnellreparatur") == "Schnellreparatur");
-    CHECK(say("was ist gewählt") == "Gewählt: 120 Liter, Alle Reifen, Scheibe, Schnellreparatur");
-    CHECK(say("nicht tanken") == "Nicht tanken" && say("keine Reifen") == "Keine Reifen" && say("keine Scheibe") == "Scheibe nicht reinigen" && dash.pit.services == 0x40);
-    CHECK(say("kein Service") == "Kein Service" && say("was ist gewählt") == "Nichts gewählt" && say("wie viel Sprit") == "Im Tank: 30 Liter");
-    CHECK(say("Chat eins") == "Chat 1" && say("TC plus") == "TC +" && voiceMessages(*find("TC plus"), dash).empty());
-    // iRacing reagiert nicht, das Auto fehlt oder verrät seinen Tank nicht.
-    CHECK(voiceAnswer(*find("alle Reifen"), dash, dash) == "iRacing hat das nicht übernommen" && !voiceDone(*find("zehn Liter"), dash, dash));
-    CHECK(voiceAnswer(*find("alle Reifen"), {}, {}) == "Das geht nur im Auto" && voiceAnswer(*find("wie viel Sprit"), {}, {}) == "Das geht nur im Auto");
-    DashState odd = dash;
-    odd.fuelShare = DashState::kUnknown;
-    CHECK(voiceMessages(*find("volltanken"), odd).empty() && voiceAnswer(*find("volltanken"), odd, odd) == "Die Größe des Tanks ist nicht bekannt");
-
-    // Einstellungen
-    Config config;
-    config.voice = {false, false, 35, "Mikrofon (Pimax)", "{6F1D2B61-D5A0-11CF-BFC7-444553540000}", "Lenkrad", 17};
-    const Config read = Config::parse(config.serialize());
-    CHECK(!read.voice.enabled && !read.voice.speak && read.voice.volume == 35 && read.voice.microphone == config.voice.microphone &&
-          read.voice.device == config.voice.device && read.voice.button == 17);
 }
 
 static void testSkin() {
@@ -991,6 +896,45 @@ static void testPad() {
     CHECK(std::isfinite(odd.xMm + odd.yMm + odd.zMm + odd.tiltDeg + odd.leanDeg + odd.turnDeg));
 }
 
+static void testZeroKey() {
+    // Spielt Drücken und Loslassen ab (Zeiten in ms, immer abwechselnd) und notiert, was daraus wird.
+    const auto play = [](std::vector<int> times, int step = 1) {
+        ZeroKey zero;
+        std::string out;
+        size_t at = 0;
+        int begun = 0;
+        for (int ms = 0; ms < 1000; ++ms) {
+            if (at < times.size() && times[at] == ms) zero.event(at % 2 == 0, ms * 0.001), ++at;
+            if (ms % step) continue;
+            while (const auto change = zero.next(ms * 0.001)) {
+                if (change->down) begun = ms;
+                if (!change->down) CHECK(ms - begun >= 1000 * ZeroKey::kShortest - step - 1 || at > 2);
+                out += (change->key == 0 ? "0" : change->key == kPadDoubleZero ? "00" : "?") + std::string(change->down ? " " : "- ");
+            }
+        }
+        CHECK(!zero.busy());
+        return out;
+    };
+    for (const int step : {1, 10, 16}) {
+        CHECK(play({100, 180}, step) == "0 0- ");                      // gewöhnlicher Druck
+        CHECK(play({100, 120}, step) == "0 0- ");                      // ganz kurz angetippt
+        CHECK(play({100, 800}, step) == "0 0- ");                      // gehalten
+        CHECK(play({100, 108, 116, 124}, step) == "00 00- ");          // 00
+        CHECK(play({100, 108, 116, 700}, step) == "00 00- ");          // 00, deren zweite Null gehalten wird
+        CHECK(play({100, 116, 148, 164}, step) == "00 00- ");          // ein langsames Pad
+        CHECK(play({100, 160, 230, 300}, step) == "0 0- 0 0- ");       // schnell doppelt getippt
+        CHECK(play({100, 108, 116, 124, 300, 308, 316, 324}, step) == "00 00- 00 00- ");
+        CHECK(play({100, 108, 116, 124, 140, 220}, step) == "00 00- 0 0- ");
+    }
+    CHECK(play({}).empty());
+    // Ohne neues Drücken bewirkt Loslassen nichts, und Wiederholungen zählen nicht.
+    ZeroKey zero;
+    zero.event(false, 1);
+    CHECK(!zero.busy() && !zero.next(2));
+    for (int i = 0; i < 20; ++i) zero.event(true, 3 + i * 0.03);
+    CHECK(zero.next(4)->key == 0 && !zero.next(5) && zero.busy());
+}
+
 static void testPadFunctions() {
     // Nach jedem Schritt muss gelten: jede Funktion hat genau einen Weg zu iRacing, keine zwei denselben.
     const auto valid = [](const PadConfig& pad) {
@@ -1003,7 +947,9 @@ static void testPadFunctions() {
             } else if (used && !b.signal) {
                 return false;
             }
-            if (b.signal == padOwnSignal(kPadNumLock) && (i != kPadNumLock || used)) return false;
+            for (const int own : {kPadNumLock, kPadBackspace}) {
+                if (b.signal == padOwnSignal(own) && (i != own || used)) return false;
+            }
             if (padNeedsBinding(b) && !seen.insert(b.signal).second) return false;
         }
         Config c;
@@ -1052,9 +998,22 @@ static void testPadFunctions() {
     CHECK(valid(pad) && pad.buttons[kPadNumLock].signal == padOwnSignal(5) && pad.buttons[5].signal == 0);
     swapPad(pad, 5, kPadNumLock);
     CHECK(valid(pad) && !padReplaced(pad, 5) && !padReplaced(pad, kPadNumLock));
+    // Backspace löscht in iRacing Text und dient deshalb nie als Signal. Trägt 00 eine Funktion, schickt das Programm auch die 0.
+    for (const int key : {kPadBackspace, kPadDoubleZero}) {
+        PadConfig extra;
+        CHECK(placePad(extra, key, tc) && valid(extra) && padReplaced(extra, key) && padNeedsBinding(extra.buttons[key]));
+        CHECK(padReplaced(extra, 0) == (key == kPadDoubleZero) && extra.buttons[0].signal == padOwnSignal(0));
+        swapPad(extra, key, 5);
+        CHECK(valid(extra) && extra.buttons[5].label == "TC +" && !padUsed(extra, key) && !padReplaced(extra, key) && !padReplaced(extra, 0));
+        clearPad(extra, 5);
+        for (int k = 0; k < kPadKeys; ++k) CHECK(!padReplaced(extra, k));
+    }
     // Einstellungen aus 0.4.0 kennen noch keine Signale.
     const Config old = Config::parse("pad_7_label = Licht\npad_7_color = 2\n");
     CHECK(old.pad.buttons[7].label == "Licht" && !padReplaced(old.pad, 7) && valid(old.pad));
+    // Der Sprachbefehl aus 0.10.0 ist abgeschafft, seine Taste ist wieder frei.
+    const Config talk = Config::parse("pad_9_label = Sprachbefehl\npad_9_color = 6\npad_9_command = 10\nvoice_enabled = 1\n");
+    CHECK(!padUsed(talk.pad, 9) && !padReplaced(talk.pad, 9) && valid(talk.pad) && talk.serialize().find("voice") == std::string::npos);
 
     // Alles voll: Jede Funktion behält ihren Weg, und die nächste wird abgelehnt statt verdrängt.
     PadConfig full;
@@ -1064,7 +1023,7 @@ static void testPadFunctions() {
         CHECK(placePad(full, i % kPadKeys, {"", names[static_cast<size_t>(i)].c_str(), "", 0, 0, 0}) && valid(full));
         // F13 und höher erst, wenn alle 16 Tasten vergeben sind.
         const bool high = std::any_of(std::begin(full.buttons), std::end(full.buttons), [](const PadButton& b) { return b.signal >= 0x7C && b.signal <= 0x87; });
-        CHECK(high == (i >= kPadKeys - 1));
+        CHECK(high == (i >= kPadNumLock));
     }
     const std::string before = [&] { Config c; c.pad = full; return c.serialize(); }();
     CHECK(!placePad(full, 3, limiter));
@@ -1326,7 +1285,6 @@ int main() {
     testSkin();
     testForearm();
     testShadow();
-    testVoice();
     testHoloWindow();
     testTelemetry();
     testIni();
@@ -1341,6 +1299,7 @@ int main() {
     testKeyReach();
     testGrip();
     testPad();
+    testZeroKey();
     testPadFunctions();
     std::printf(g_failed ? "%d Prüfungen fehlgeschlagen\n" : "Alle Kern-Tests bestanden\n", g_failed);
     return g_failed ? EXIT_FAILURE : EXIT_SUCCESS;

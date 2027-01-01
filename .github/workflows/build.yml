@@ -32,9 +32,6 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python tests/e2e.py build e2e-ergebnis
-      - name: Spracherkennung von Windows (hier nur Englisch vorhanden)
-        if: ${{ !cancelled() }}
-        run: build/tests/voice_check.exe . englisch
       - name: Testbilder und Protokolle
         if: always()
         uses: actions/upload-artifact@v4

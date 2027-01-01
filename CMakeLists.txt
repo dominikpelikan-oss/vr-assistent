@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(VrAssistent VERSION 0.10.0 LANGUAGES C CXX)
+project(VrAssistent VERSION 0.11.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,8 +33,8 @@ add_library(core STATIC
     src/core/pad.cpp
     src/core/shadow.cpp
     src/core/telemetry.cpp
-    src/core/voice.cpp
-    src/core/wheel.cpp)
+    src/core/wheel.cpp
+    src/core/zero_key.cpp)
 target_include_directories(core PUBLIC src)
 
 enable_testing()
@@ -120,14 +120,10 @@ add_executable(app WIN32
     src/app/pad_keys.cpp
     src/app/scene_renderer.cpp
     src/app/setup.cpp
-    src/app/sim_commands.cpp
-    src/app/speech.cpp
     src/app/system.cpp
-    src/app/voice_control.cpp
-    src/app/wheel_button.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/glove.rc
     res/app.rc)
-target_link_libraries(app PRIVATE vrwin imgui OpenXR::openxr_loader dxgi dwmapi windowsapp advapi32 sapi dinput8 dxguid)
+target_link_libraries(app PRIVATE vrwin imgui OpenXR::openxr_loader dxgi dwmapi windowsapp advapi32)
 set_target_properties(app PROPERTIES OUTPUT_NAME VR-Assistent)
 if(MSVC)
     target_link_options(app PRIVATE /MANIFEST:NO)  # eigenes Manifest steht in app.rc
@@ -159,11 +155,7 @@ if(VRA_BUILD_TESTS)
     set_target_properties(fake_ui PROPERTIES OUTPUT_NAME iRacingUI)
     add_executable(hand_preview tests/hand_preview.cpp ${CMAKE_CURRENT_BINARY_DIR}/glove.rc)
     target_link_libraries(hand_preview PRIVATE vrwin)
-    add_executable(voice_check tests/voice_check.cpp src/app/speech.cpp)
-    target_link_libraries(voice_check PRIVATE vrwin sapi)
-    add_executable(voice_flow tests/voice_flow.cpp src/app/sim_commands.cpp src/app/voice_control.cpp)
-    target_link_libraries(voice_flow PRIVATE vrwin)
-    set_target_properties(mock_runtime fake_leapc fake_sim fake_ui hand_preview voice_check voice_flow PROPERTIES
+    set_target_properties(mock_runtime fake_leapc fake_sim fake_ui hand_preview PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${VRA_TEST_DIRECTORY})
     add_custom_command(TARGET mock_runtime POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/mock_runtime.json $<TARGET_FILE_DIR:mock_runtime>)

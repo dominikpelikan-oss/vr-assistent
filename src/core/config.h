@@ -91,8 +91,8 @@ struct WheelConfig {
     bool steeringReversed = false; // iRacing zählt den Lenkwinkel andersherum als erwartet
 };
 
-constexpr int kPadKeys = 17;
-constexpr int kPadShelf = 10;  // Ablage für Funktionen ohne Taste
+constexpr int kPadKeys = 19;
+constexpr int kPadShelf = 9;  // Ablage für Funktionen ohne Taste
 constexpr int kPadSlots = kPadKeys + kPadShelf;
 constexpr int kPadColors = 7;  // siehe pad_image.cpp
 constexpr int kPadLabelBytes = 40;
@@ -113,7 +113,7 @@ struct PadButton {
     int value = 0;    // Wert aus dem Auto, der auf der Taste steht, siehe PadValue in pad.h; 0 = keiner
 };
 
-// Externes Nummernpad als Buttonbox. Reihenfolge der Tasten: 0 bis 9, Komma, Enter, +, -, *, /, Num,
+// Externes Nummernpad als Buttonbox. Reihenfolge der Tasten: 0 bis 9, Komma, Enter, +, -, *, /, Num, 00, Backspace,
 // danach die Ablage.
 struct PadConfig {
     PadConfig();
@@ -135,18 +135,6 @@ struct PanelConfig {
     bool keepMouseInside = false;
 };
 
-// Sprachbefehle, siehe voice.h.
-struct VoiceConfig {
-    bool enabled = true;
-    bool speak = true;       // Antworten vorlesen
-    int volume = 80;         // Prozent
-    std::string microphone;  // Name des Geräts, leer = Standardgerät von Windows
-    // Knopf am Lenkrad oder an einem anderen Spielgerät, der gehalten wird, solange man spricht
-    std::string device;      // Kennung des Geräts, leer = keiner
-    std::string deviceName;
-    int button = 0;
-};
-
 struct Config {
     MountConfig mount;
     bool offerCalibration = true;  // im stehenden Auto von selbst anbieten, solange nicht kalibriert
@@ -156,7 +144,6 @@ struct Config {
     WheelConfig wheel;
     PadConfig pad;
     PanelConfig panel;
-    VoiceConfig voice;
 
     // Unbekannte Schlüssel werden ignoriert, ungültige oder fehlende Werte bleiben auf dem
     // Vorgabewert, Zahlen werden auf sinnvolle Bereiche begrenzt.
