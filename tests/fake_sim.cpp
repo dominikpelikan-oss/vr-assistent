@@ -55,6 +55,8 @@ static LRESULT CALLBACK listen(HWND window, UINT message, WPARAM wparam, LPARAM 
     } else if (message == g_broadcast && g_broadcast) {
         g_commands += " " + std::to_string(LOWORD(wparam)) + "/" + std::to_string(HIWORD(wparam)) + "/" + std::to_string(LOWORD(lparam));
     }
+    // Alt allein öffnet sonst das Systemmenü, und das hält die Attrappe an, bis jemand etwas auswählt.
+    if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_KEYMENU) return 0;
     return DefWindowProcW(window, message, wparam, lparam);
 }
 
