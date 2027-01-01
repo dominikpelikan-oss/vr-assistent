@@ -2,12 +2,15 @@
 //     hand_preview <Ausgabeordner> [Auflösung]
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
 #include "core/grip.h"
+#include "sim_scene.h"
 #include "test_hands.h"
 #include "win/hand_renderer.h"
+#include "win/hand_shadow.h"
 #include "win/hint_image.h"
 #include "win/pad_image.h"
 
@@ -16,7 +19,8 @@ using namespace vra::test;
 
 namespace {
 
-bool save(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* source, int size, const std::string& path) {
+// Holt ein Bild mit vier Bytes je Punkt ab.
+bool fetch(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* source, int width, int height, std::vector<uint8_t>& out) {
     D3D11_TEXTURE2D_DESC desc;
     source->GetDesc(&desc);
     desc.Usage = D3D11_USAGE_STAGING;
@@ -27,27 +31,39 @@ bool save(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* s
     context->CopyResource(copy.Get(), source);
     D3D11_MAPPED_SUBRESOURCE map;
     if (FAILED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
-    const int row = (size * 3 + 3) & ~3;
-    std::vector<uint8_t> out(static_cast<size_t>(row) * size);
-    for (int y = 0; y < size; ++y) {
-        const auto* line = static_cast<const uint8_t*>(map.pData) + y * map.RowPitch;
-        for (int x = 0; x < size; ++x) {
-            const float back = 96.0f - 30.0f * y / size;  // neutraler Hintergrund
-            for (int c = 0; c < 3; ++c) {
-                const float value = line[x * 4 + 2 - c] + back * (1 - line[x * 4 + 3] / 255.0f);
-                out[y * row + x * 3 + c] = static_cast<uint8_t>(std::min(value, 255.0f));
-            }
-        }
-    }
+    out.resize(static_cast<size_t>(width) * height * 4);
+    for (int y = 0; y < height; ++y) std::memcpy(out.data() + static_cast<size_t>(y) * width * 4, static_cast<const uint8_t*>(map.pData) + y * map.RowPitch, width * 4);
     context->Unmap(copy.Get(), 0);
+    return true;
+}
+
+// rgb: dicht gepackt
+bool write(const std::vector<uint8_t>& rgb, int width, int height, const std::string& path) {
+    const int row = (width * 3 + 3) & ~3;
+    std::vector<uint8_t> out(static_cast<size_t>(row) * height);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            for (int c = 0; c < 3; ++c) out[y * row + x * 3 + c] = rgb[(static_cast<size_t>(y) * width + x) * 3 + 2 - c];
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
     BITMAPFILEHEADER file{0x4D42, static_cast<DWORD>(54 + out.size()), 0, 0, 54};
-    BITMAPINFOHEADER head{40, size, -size, 1, 24, BI_RGB, 0, 0, 0, 0, 0};
+    BITMAPINFOHEADER head{40, width, -height, 1, 24, BI_RGB, 0, 0, 0, 0, 0};
     std::fwrite(&file, 14, 1, f);
     std::fwrite(&head, 40, 1, f);
     std::fwrite(out.data(), 1, out.size(), f);
     return std::fclose(f) == 0;
+}
+
+// Auf neutralem Hintergrund.
+bool save(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* source, int width, int height, const std::string& path) {
+    std::vector<uint8_t> pixels;
+    if (!fetch(device, context, source, width, height, pixels)) return false;
+    std::vector<uint8_t> rgb(static_cast<size_t>(width) * height * 3);
+    for (size_t i = 0; i < pixels.size() / 4; ++i) {
+        const float back = 96.0f - 30.0f * static_cast<float>(i / width) / height;
+        for (int c = 0; c < 3; ++c) rgb[i * 3 + c] = static_cast<uint8_t>(std::min(pixels[i * 4 + c] + back * (1 - pixels[i * 4 + 3] / 255.0f), 255.0f));
+    }
+    return write(rgb, width, height, path);
 }
 
 }  // namespace
@@ -142,8 +158,8 @@ int main(int argc, char** argv) {
             window.halfSize = 0.23f;
             char name[32];
             std::snprintf(name, sizeof(name), "/film_%03d.bmp", n);
-            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, &view) ||
-                !save(device.Get(), context.Get(), target.Get(), size, folder + name)) {
+            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, size, &view) ||
+                !save(device.Get(), context.Get(), target.Get(), size, size, folder + name)) {
                 return 3;
             }
         }
@@ -168,14 +184,130 @@ int main(int argc, char** argv) {
             HoloWindow window;
             window.pose.p = {0, 0, -0.5f};
             window.halfSize = 0.2f;
-            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, &view,
+            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, size, &view,
                                  sceneLight(radians(sky.altitude), radians(sky.relative), 0, sky.skies, sky.rain, true)) ||
-                !save(device.Get(), context.Get(), target.Get(), size, folder + "/licht_" + sky.name + ".bmp")) {
+                !save(device.Get(), context.Get(), target.Get(), size, size, folder + "/licht_" + sky.name + ".bmp")) {
                 return false;
             }
         }
         return true;
     };
+    // Ganze Unterarme: einzeln von oben und unten, dann beide aus Sicht des Fahrers.
+    const auto saveArms = [&] {
+        HandStyle dressed = style;
+        dressed.suit = {0x16305C, 0xE8E8E8, 0xD01818};
+        const Vec3 eyes[2] = {{-0.032f, 0, 0}, {0.032f, 0, 0}};
+        D3D11_TEXTURE2D_DESC broad = desc;
+        broad.Width = size * 2;
+        ComPtr<ID3D11Texture2D> wide;
+        if (FAILED(device->CreateTexture2D(&broad, nullptr, &wide))) return false;
+        for (const bool under : {false, true}) {
+            HoloWindow window;
+            const Quat q = axisAngle({0, 1, 0}, under ? 1.3f : -1.3f) * axisAngle({1, 0, 0}, under ? -1.5f : 1.5f);
+            const Hand hand = transformHand({q, {0, 0, -0.5f}}, bindHand());
+            window.update(hand, eyes, true);
+            if (!renderer.render(context.Get(), {&hand, 1}, window, {}, under ? HandStyle(style) : dressed, 1, wide.Get(), desc.Format, size * 2, size) ||
+                !save(device.Get(), context.Get(), wide.Get(), size * 2, size, folder + (under ? "/arm_unten.bmp" : "/arm_oben.bmp"))) {
+                return false;
+            }
+        }
+        WheelPlacement placement;
+        const WheelHold hold{&wheelShape(0), wheelPose(placement, 0), wheelPose(placement, 0), 1};
+        const WheelView view{WheelConfig().cars[0].shape, hold.wheel, 1, 1};
+        Hand hands[2];
+        for (int i = 0; i < 2; ++i) {
+            DriverHand driver;
+            for (int step = 0; step < 9; ++step) driver.update(i == 0, nullptr, &hold, {true, true}, 1 / 90.0f);
+            hands[i] = driver.shown();
+        }
+        HoloWindow window;
+        window.pose = {axisAngle({1, 0, 0}, -0.6f), {0, -0.27f, -0.42f}};
+        window.halfSize = 0.3f;
+        return renderer.render(context.Get(), hands, window, {}, dressed, 1, target.Get(), desc.Format, size, size, &view) &&
+               save(device.Get(), context.Get(), target.Get(), size, size, folder + "/arme_fahrer.bmp");
+    };
+    // Hände, Arme und ihre Schatten im Cockpit der Attrappe, aus Sicht des Fahrers.
+    const auto saveShadows = [&] {
+        SimScene scene;
+        ShadowMap map;
+        HandShadow shadow;
+        ComPtr<ID3D11Texture2D> color, depth, shade;
+        D3D11_TEXTURE2D_DESC deep = desc;
+        deep.Format = DXGI_FORMAT_R32_TYPELESS;
+        deep.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+        const CD3D11_SHADER_RESOURCE_VIEW_DESC read(D3D11_SRV_DIMENSION_TEXTURE2DARRAY, DXGI_FORMAT_R32_FLOAT, 0, 1, 0, 1);
+        DepthView seen;
+        if (!scene.init(device.Get(), wheelShape(0), size, desc.Format) || !map.init(device.Get()) || !shadow.init(device.Get()) ||
+            FAILED(device->CreateTexture2D(&desc, nullptr, &color)) || FAILED(device->CreateTexture2D(&desc, nullptr, &shade)) ||
+            FAILED(device->CreateTexture2D(&deep, nullptr, &depth)) || FAILED(device->CreateShaderResourceView(depth.Get(), &read, &seen.texture))) {
+            return false;
+        }
+        WheelPlacement placement;
+        const WheelHold hold{&wheelShape(0), wheelPose(placement, 0), wheelPose(placement, 0), 1};
+        Hand hands[2];
+        for (int i = 0; i < 2; ++i) {
+            DriverHand driver;
+            for (int step = 0; step < 9; ++step) driver.update(i == 0, nullptr, &hold, {true, true}, 1 / 90.0f);
+            hands[i] = driver.shown();
+        }
+        // Blick und Fenster decken sich, so passen alle Bilder aufeinander.
+        constexpr float kAway = 0.45f, kHalf = 0.30f;
+        const Pose eye{axisAngle({1, 0, 0}, -0.55f), {}};
+        HoloWindow window;
+        window.pose = eye * Pose{{}, {0, 0, -kAway}};
+        window.halfSize = kHalf;
+        const float angle = std::atan(kHalf / kAway);
+        const Vec3 right = rotate(eye.q, {1, 0, 0}), up = rotate(eye.q, {0, 1, 0}), ahead = rotate(eye.q, {0, 0, -1});
+        const float scale = size * 0.5f * kAway / kHalf, mid = size * 0.5f;
+        const auto row = [&seen](int i, Vec3 v) { seen.toPixel.m[i][0] = v.x, seen.toPixel.m[i][1] = v.y, seen.toPixel.m[i][2] = v.z; };
+        row(0, right * scale + ahead * mid), row(1, up * -scale + ahead * mid), row(2, ahead);
+        seen.invScale = 1 / SimScene::kNear;
+        seen.right = seen.bottom = size;
+
+        HandStyle dressed = style;
+        dressed.suit = {0x16305C, 0xE8E8E8, 0xD01818};
+        const float alphas[2] = {1, 1};
+        struct Sky {
+            const char* name;
+            float altitude, relative;
+            int skies;
+            bool roof;
+            float strength;
+        };
+        for (const Sky& sky : {Sky{"ohne", 50, 25, 0, true, 0}, Sky{"mittag", 50, 25, 0, true, 1}, Sky{"offen", 50, 25, 0, false, 1}, Sky{"seite_ohne", 25, -70, 0, true, 0}, Sky{"seite", 25, -70, 0, true, 1},
+                               Sky{"wolken", 50, 25, 3, true, 1}, Sky{"nacht", -30, 0, 0, true, 1}}) {
+            const SceneLight light = sceneLight(radians(sky.altitude), radians(sky.relative), 0, sky.skies, 0, sky.roof);
+            const ShadowLight sun = shadowLight(light);
+            scene.draw(context.Get(), color.Get(), depth.Get(), 0, toXr(eye), {-angle, angle, angle, -angle}, hold.wheel);
+            LARGE_INTEGER start, end;
+            QueryPerformanceCounter(&start);
+            std::vector<uint8_t> back, dark, front;
+            if (!map.cast(context.Get(), renderer, hands, alphas, sun, sky.strength, dressed) ||
+                !shadow.render(context.Get(), map, sun, window, {}, shade.Get(), desc.Format, size, size, {&seen, 1}, std::nullopt) ||
+                !renderer.render(context.Get(), hands, window, {}, dressed, 1, target.Get(), desc.Format, size, size, nullptr, light, {&seen, 1}, &map) ||
+                !fetch(device.Get(), context.Get(), shade.Get(), size, size, dark) || !fetch(device.Get(), context.Get(), color.Get(), size, size, back) ||
+                !fetch(device.Get(), context.Get(), target.Get(), size, size, front)) {
+                return false;
+            }
+            QueryPerformanceCounter(&end);
+            std::vector<uint8_t> rgb(static_cast<size_t>(size) * size * 3);
+            for (size_t i = 0; i < front.size() / 4; ++i) {
+                for (int c = 0; c < 3; ++c) {
+                    // Gemischt wird wie in der Brille mit linearen Werten. Das Cockpit ist hier heller, damit man etwas sieht.
+                    const auto linear = [](uint8_t v) { return std::pow(v / 255.0f, 2.2f); };
+                    const float value = linear(front[i * 4 + c]) + linear(back[i * 4 + c]) * 4 * (1 - dark[i * 4 + 3] / 255.0f) * (1 - front[i * 4 + 3] / 255.0f);
+                    rgb[i * 3 + c] = static_cast<uint8_t>(255 * std::pow(std::min(value, 1.0f), 1 / 2.2f));
+                }
+            }
+            std::printf("Schatten %-8s %6.0f ms samt Abholen, Staerke %.2f, Rand %.2f\n", sky.name, ms(start, end), sun.strength, sun.spread);
+            if (!write(rgb, size, size, folder + "/schatten_" + sky.name + ".bmp")) return false;
+        }
+        return true;
+    };
+    if (argc > 3 && std::string(argv[3]) == "schatten") return saveShadows() ? 0 : 3;
+    if (!saveShadows()) return 3;
+    if (argc > 3 && std::string(argv[3]) == "arme") return saveArms() ? 0 : 3;
+    if (!saveArms()) return 3;
     if (argc > 3 && std::string(argv[3]) == "licht") return saveLights() ? 0 : 3;
     if (!saveLights()) return 3;
     for (const View& v : views) {
@@ -189,8 +321,8 @@ int main(int argc, char** argv) {
         }
         LARGE_INTEGER start, end;
         QueryPerformanceCounter(&start);
-        if (!renderer.render(context.Get(), {&hand, 1}, window, {0, 0, 0}, style, 1, target.Get(), desc.Format, size) ||
-            !save(device.Get(), context.Get(), target.Get(), size, folder + "/" + v.name + ".bmp")) {
+        if (!renderer.render(context.Get(), {&hand, 1}, window, {0, 0, 0}, style, 1, target.Get(), desc.Format, size, size) ||
+            !save(device.Get(), context.Get(), target.Get(), size, size, folder + "/" + v.name + ".bmp")) {
             std::printf("FEHLER: %s\n", v.name);
             return 3;
         }
@@ -244,8 +376,8 @@ int main(int argc, char** argv) {
             HoloWindow window;
             window.pose.p = {close ? 0.12f : 0.0f, close ? 0.01f : 0.0f, -shot.distance};
             window.halfSize = shot.halfSize;
-            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, &view) ||
-                !save(device.Get(), context.Get(), target.Get(), size, folder + "/lenkrad" + std::to_string(car) + "_" + shot.name + ".bmp")) {
+            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, size, &view) ||
+                !save(device.Get(), context.Get(), target.Get(), size, size, folder + "/lenkrad" + std::to_string(car) + "_" + shot.name + ".bmp")) {
                 std::printf("FEHLER: %s\n", shot.name);
                 return 3;
             }

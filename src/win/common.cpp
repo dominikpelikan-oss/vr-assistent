@@ -111,4 +111,12 @@ ComPtr<ID3DBlob> compileShader(const char* source, const char* entry, const char
     return code;
 }
 
+bool upload(ID3D11DeviceContext* context, ID3D11Buffer* buffer, const void* data, size_t bytes) {
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    if (FAILED(context->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+    std::memcpy(mapped.pData, data, bytes);
+    context->Unmap(buffer, 0);
+    return true;
+}
+
 }  // namespace vra

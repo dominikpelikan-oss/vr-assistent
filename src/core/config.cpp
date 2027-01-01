@@ -51,6 +51,8 @@ void visit(Config& c, Visitor&& v) {
     v("hands_color_b", c.hands.color[2], 0.f, 1.f);
     v("hands_suit_color", c.hands.suitColor);
     v("hands_shake", c.hands.shake, 0.f, 2.f);
+    v("hands_forearms", c.hands.forearms);
+    v("hands_shadows", c.hands.shadows, 0.f, 1.f);
     v("hands_prediction_ms", c.hands.predictionMs, 0.f, 50.f);
 
     v("hands_game_light", c.hands.gameLight);

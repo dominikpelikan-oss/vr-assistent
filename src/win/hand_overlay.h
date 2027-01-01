@@ -11,6 +11,7 @@
 #include "core/holo_window.h"
 #include "core/light.h"
 #include "win/gpu_timer.h"
+#include "win/hand_shadow.h"
 #include "win/hand_renderer.h"
 #include "win/leap_source.h"
 #include "win/xr_api.h"
@@ -27,7 +28,10 @@ struct WheelInput {
     SceneLight light;  // im Bezugssystem des Spiels
     const GameDepth* depth = nullptr;  // Tiefenbild des Spiels, falls nutzbar
     Vec3 shake;                        // Erschütterung im Bezugssystem des Spiels, Meter
-    int suitColor = -1;                // Farbe des Rennanzugs, 0xRRGGBB
+    int suitColor = -1;                // Farben des Rennanzugs, 0xRRGGBB
+    SuitColors suit = kNoSuit;
+    std::optional<ShadowPanel> panel;  // Buttonbox im Raum space(), die auch Schatten bekommt
+    bool shadows = true;               // Platz für zwei weitere Ebenen
     std::optional<KeyPress> press;     // Taste der Buttonbox, die eine ungesehene Hand drücken soll, in space()
 };
 
@@ -84,7 +88,7 @@ private:
     std::optional<LocatedWheel> locateWheel(XrTime displayTime, const Config& config, const WheelInput& input);
     // Zeichnet ein Fenster je Auge und hängt es als Ebene an.
     bool submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Swapchain (&images)[2],
-                const Vec3 (&eyes)[2], const HandConfig& style, float alpha, const WheelView* wheel, const WheelInput& input, const SceneLight& light,
+                const Vec3 (&eyes)[2], const HandStyle& style, float alpha, const WheelView* wheel, const WheelInput& input, const SceneLight& light,
                 std::vector<XrCompositionLayerQuad>& layers);
     // Welche Hand die Taste drückt (0 links, 1 rechts), -1: keine, weil der Sensor die drückende sieht.
     int pressingSide(const KeyPress& press, const WheelHold& hold, const Pose& toGame) const;
@@ -97,7 +101,13 @@ private:
     XrSession m_session = XR_NULL_HANDLE;
     XrViewConfigurationType m_viewType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
     XrSpace m_local = XR_NULL_HANDLE, m_view = XR_NULL_HANDLE;
+    bool submitShadows(ID3D11DeviceContext* context, std::span<const Hand> hands, const Vec3 (&eyes)[2], const HandStyle& style,
+                       const ShadowLight& light, const WheelInput& input, std::vector<XrCompositionLayerQuad>& layers);
     HandRenderer m_renderer;
+    ShadowMap m_shadowMap;
+    HandShadow m_shadow;
+    HoloWindow m_shadowWindow;
+    Swapchain m_shadowImages[2];
     Slot m_slots[2];  // links, rechts
     ShiftWatch m_shifts;
     int m_pressKey = -1, m_pressSide = -1;

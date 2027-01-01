@@ -120,6 +120,25 @@ def hand_share(path):
     return pixel_share(path, lambda r, g, b: abs(r - empty[2]) + abs(g - empty[1]) + abs(b - empty[0]) > 24)
 
 
+def brightness_change(first, second):
+    """Je Auge der Anteil der Pixel, die im zweiten Bild deutlich dunkler oder heller sind."""
+    if not first.exists() or not second.exists():
+        return [0, 0], [1, 1]
+    a, b = first.read_bytes(), second.read_bytes()
+    width = int.from_bytes(a[18:22], "little")
+    row = (width * 3 + 3) & ~3
+    lines = (len(a) - 54) // row
+    darker, brighter = [0, 0], [0, 0]
+    for y in range(lines):
+        for x in range(width):
+            at = 54 + y * row + x * 3
+            if a[at:at + 3] != b[at:at + 3]:
+                change = sum(b[at:at + 3]) - sum(a[at:at + 3])
+                darker[2 * x // width] += change < -6
+                brighter[2 * x // width] += change > 6
+    return [n * 2 / (width * lines) for n in darker], [n * 2 / (width * lines) for n in brighter]
+
+
 def difference(first, second, side):
     """Anteil der Pixel auf der linken (0) oder rechten (1) Seite, in denen sich zwei Bilder des linken Auges unterscheiden."""
     if not first.exists() or not second.exists():
@@ -315,6 +334,23 @@ if wanted("verdecken"):
     check(compare("tiefe", "modell") < 0.002, f"verdeckt wie das nachgebaute Lenkrad ({compare('tiefe', 'modell'):.3%} verändert)")
     # Dort verschwinden nur Daumen und Fingerteile hinter dem Kranz. Gleiche Szenen unterscheiden sich um höchstens 0,005 %.
     check(compare("fremd_mit", "fremd_ohne") > 0.0005, f"verdeckt auch in einem fremden Auto ({compare('fremd_mit', 'fremd_ohne'):.3%} verändert)")
+
+if wanted("schatten"):
+    print("Schatten der Hände und Arme")
+    # Buttonbox dicht unter der rechten Hand, damit auch auf ihr ein Schatten liegt.
+    scene = config + "pad_enabled = 1\npad_x_mm = 150\npad_y_mm = -430\npad_z_mm = -380\npad_tilt_deg = -70\n"
+    runs = {"aus": "hands_shadows = 0\n", "an": "", "ohne_tiefe": "hands_game_depth = 0\n", "ohne_tiefe_aus": "hands_game_depth = 0\nhands_shadows = 0\n"}
+    shots = {}
+    for name, extra in runs.items():
+        configure(scene + extra)
+        code, text, frames, hands, bad = simulate("schatten_" + name, frames=42, shots="40", LEAP_STILL="1", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", SIM_DEPTH="1",
+                                                  MOCK_STILL="1")
+        shots[name] = out / f"schatten_{name}_40.bmp"
+        check(code == 0 and bad == 0 and hands > 20, f"{name}: keine Fehler, Hände in {hands} von {frames} Bildern")
+    darker, brighter = brightness_change(shots["aus"], shots["an"])
+    check(min(darker) > 0.003 and max(brighter) < 0.0002, f"verdunkeln nur, in beiden Augen ({darker[0]:.2%} und {darker[1]:.2%} dunkler, {max(brighter):.3%} heller)")
+    alone, brighter = brightness_change(shots["ohne_tiefe_aus"], shots["ohne_tiefe"])
+    check(0.0005 < min(alone) and max(alone) < min(darker) and max(brighter) < 0.0002, f"ohne Tiefenbild nur auf Händen und Buttonbox ({min(alone):.2%} dunkler)")
 
 if wanted("finden"):
     print("Lenkrad im Spiel finden")

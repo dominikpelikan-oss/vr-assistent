@@ -153,7 +153,9 @@ TelemetryLayout readTelemetryLayout(std::span<const uint8_t> memory) {
     TelemetryLayout layout;
     const std::string_view player = playerEntry(sessionInfo(memory));
     layout.car = std::string(valueAfter(player, "CarPath:", 0));
-    layout.suitColor = suitColor(valueAfter(player, "SuitDesignStr:", 0));
+    const std::string_view suit = valueAfter(player, "SuitDesignStr:", 0);
+    layout.suitColor = suitColor(suit);
+    layout.suit = suitColors(suit);
     forEachVariable(memory, [&layout](const char* name, int32_t type, int32_t offset, int64_t) {
         for (size_t i = 0; i < std::size(kFieldNames); ++i) {
             if (!std::strcmp(name, kFieldNames[i])) layout.fields[i] = {offset, type};
@@ -178,6 +180,7 @@ CarState readCarState(std::span<const uint8_t> memory, const TelemetryLayout& la
         state.rumbleHz = std::max(state.rumbleHz, record.number(tire, 0, 1000));
     }
     state.suitColor = layout.suitColor;
+    state.suit = layout.suit;
     double sun = 0;
     if (record.get(Field::SunAltitude, sun)) {
         state.scene.known = true;
@@ -220,22 +223,41 @@ DashState readDashState(std::span<const uint8_t> memory, const TelemetryLayout& 
     return state;
 }
 
-int suitColor(std::string_view design) {
-    int best = -1, brightest = -1, most = 0, light = 0;
+namespace {
+// Ruft fn mit jeder Farbe auf, die im Text steht.
+template <class Fn>
+void forEachColor(std::string_view design, Fn&& fn) {
     while (!design.empty()) {
         const size_t end = std::min(design.find(','), design.size());
         const std::string_view part = design.substr(0, end);
         design.remove_prefix(std::min(end + 1, design.size()));
         uint32_t value = 0;  // ohne Vorzeichen, damit "-11111" nicht als Farbe gilt
         if (part.size() != 6) continue;
-        if (const auto [at, error] = std::from_chars(part.data(), part.data() + 6, value, 16); error != std::errc{} || at != part.data() + 6) continue;
-        const int color = static_cast<int>(value), r = color >> 16, g = color >> 8 & 255, b = color & 255;
+        const auto [at, error] = std::from_chars(part.data(), part.data() + 6, value, 16);
+        if (error == std::errc{} && at == part.data() + 6) fn(static_cast<int>(value));
+    }
+}
+}  // namespace
+
+int suitColor(std::string_view design) {
+    int best = -1, brightest = -1, most = 0, light = 0;
+    forEachColor(design, [&](int color) {
+        const int r = color >> 16, g = color >> 8 & 255, b = color & 255;
         const int high = std::max({r, g, b}), chroma = high - std::min({r, g, b});
         if (chroma > most) most = chroma, best = color;
         if (high > light) light = high, brightest = color;
-    }
+    });
     // Ohne bunte Farbe zählt Weiß oder ein helles Grau. Ganz dunkel sind die Handschuhe ohnehin.
     return most >= 48 ? best : light >= 110 ? brightest : -1;
+}
+
+SuitColors suitColors(std::string_view design) {
+    SuitColors out = kNoSuit;
+    size_t count = 0;
+    forEachColor(design, [&](int color) {
+        if (count < out.size()) out[count++] = color;
+    });
+    return count == out.size() ? out : kNoSuit;
 }
 
 std::string describeTelemetry(std::span<const uint8_t> memory) {

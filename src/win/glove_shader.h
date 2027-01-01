@@ -5,31 +5,20 @@
 
 namespace vra {
 
-// In zwei Teilen, weil MSVC einzelne Zeichenketten in der Länge begrenzt.
+// Davor gehören kSceneShader und kShadowLookup. In zwei Teilen, weil MSVC einzelne Zeichenketten in der Länge begrenzt.
 constexpr char kGloveShaderForm[] = R"(
 cbuffer Constants : register(b0) {
-    row_major float3x4 bones[21];
+    row_major float3x4 bones[BONES];
     row_major float4x4 viewProjection;
     float3 accent;
     float opacity;
     float3 eye;
     float brightness;
     float4 toSun, sun, sky, ground;
+    float4 suitBase, suitStripe, suitEdge;  // Farben des Ärmels
+    float2 sleeveRange;                     // hier beginnt er auszublenden, hier ist er weg (mm)
+    float2 unused;
 };
-// Tiefe des Spiels, damit Lenkrad und Cockpit die Hand verdecken. Siehe DepthView.
-struct SceneView {
-    row_major float3x4 toPixel;
-    int4 rect;       // links, oben, rechts, unten
-    float2 inverse;  // 1 / Abstand = x + y * Tiefenwert
-    int slice;
-    int used;
-};
-cbuffer Scene : register(b1) {
-    SceneView scene0, scene1;  // die zweite nur, wenn das Spiel die Mitte schärfer zeichnet
-};
-Texture2DArray<float> sceneDepth0 : register(t6);
-Texture2DArray<float> sceneDepth1 : register(t7);
-
 struct VsIn {
     float3 position : POSITION;
     float3 normal : NORMAL;
@@ -60,6 +49,12 @@ VsOut vsMain(VsIn v) {
     o.axisY = skin._m01_m11_m21;
     o.axisZ = skin._m02_m12_m22;
     return o;
+}
+
+// Aus Sicht der Sonne: Deckung und Höhe, siehe shadow_shader.h
+float2 psShadow(VsOut i) : SV_Target {
+    if (i.rest.z > sleeveRange.y) discard;
+    return float2(1, 0.5 - i.clip.z) * opacity;
 }
 
 static const float kSeam = 4.5;          // Nähte laufen so weit ober- und unterhalb der Fingerseite
@@ -117,6 +112,7 @@ struct Form {
     float print;     // Farbdruck auf dem Handrücken
     float tab;       // Zuglasche am Klettverschluss
     float creased;   // wie stark der Stoff hier Falten wirft
+    float trim;      // am Ärmel: Abstand zur Mitte der Streifen in mm
 };
 
 // Griffnoppen: versetztes Raster aus Sechsecken.
@@ -172,6 +168,15 @@ Form gloveForm(Spot s) {
         float binding = (z - (CUFF_END - 1.6)) / 2.6;
         f.height += 0.75 * sqrt(saturate(1 - binding * binding));
         f.height -= 0.3 * ridge(binding + 1.15, 0.2) + 0.5 * ridge(z - (CUFF_END + 1.9), 0.8);
+        // Ärmel: Naht an der Unterseite, aufgesetzte Streifen außen
+        [branch] if (z > CUFF_END + 2) {
+            float below = (3.1415927 - abs(angle)) * 36;
+            f.height += 0.7 * ridge(below, 1.1) - 0.3 * ridge(below - 2.2, 0.8);
+            seam = max(seam, stitches(below - 4.5, z, 3.4));
+            f.trim = (angle - SUIT_STRIPE) * 38;
+            f.height += 0.35 * span(f.trim, -16, 16, 0.3);
+            seam = max(seam, stitches(abs(f.trim) - 14.6, z, 3.4));
+        }
     }
 
     // Griffdruck auf Handfläche und Fingern, ausgespart an den Gelenken
@@ -256,14 +261,6 @@ float glossy(float3 n, float3 v, float3 l, float rough) {  // GGX
     return d * g * fresnel * nl;
 }
 
-// Bildpunkt und Blicktiefe in einer Ansicht des Spiels.
-float3 scenePoint(SceneView s, float3 world) {
-    float3 h = mul(s.toPixel, float4(world, 1));
-    return float3(h.xy / max(h.z, 1e-4) - 0.5, h.z);
-}
-int4 sceneTexel(SceneView s, float3 at, int x, int y) {
-    return int4(clamp(int2(floor(at.xy)) + int2(x, y), s.rect.xy, s.rect.zw - 1), s.slice, 0);
-}
 // Ein paar Millimeter darf die Hand eintauchen: Sie hält das Lenkrad, und ein Handschuh gibt nach.
 float sceneFree(SceneView s, float3 at, float4 d) {
     const float kSink = 0.005, kSoft = 0.004;
@@ -276,8 +273,7 @@ float sceneFree(SceneView s, float3 at, float4 d) {
 float inFront(float3 world) {
     float free = 1;
     float3 at = scenePoint(scene0, world);
-    bool outside = at.x < scene0.rect.x || at.y < scene0.rect.y || at.x >= scene0.rect.z - 1 || at.y >= scene0.rect.w - 1;
-    if (scene0.used && !(outside && scene1.used)) {
+    if (scene0.used && !(sceneOutside(scene0, at) && scene1.used)) {
         free = sceneFree(scene0, at, float4(sceneDepth0.Load(sceneTexel(scene0, at, 0, 0)), sceneDepth0.Load(sceneTexel(scene0, at, 1, 0)),
                                             sceneDepth0.Load(sceneTexel(scene0, at, 0, 1)), sceneDepth0.Load(sceneTexel(scene0, at, 1, 1))));
     } else if (scene1.used) {
@@ -290,7 +286,7 @@ float inFront(float3 world) {
 
 float4 psMain(VsOut i) : SV_Target {
     float free = inFront(i.world);
-    if (free < 0.02) discard;
+    if (free < 0.02 || i.rest.z > sleeveRange.y) discard;
     float3 rest = normalize(i.normal);
     float3 dx = ddx(i.rest), dy = ddy(i.rest);
 
@@ -326,11 +322,11 @@ float4 psMain(VsOut i) : SV_Target {
     float leather = max(smoothstep(-0.3 - soft, -0.3 + soft, s.pad), span(z, STRAP_START, STRAP_END, soft));
     float sleeve = smoothstep(CUFF_END + 1.6 - soft, CUFF_END + 1.6 + soft, z);
     float binding = span(z, CUFF_END - 4.2, CUFF_END + 1.6, soft);
-    float suede = max(smoothstep(-kSeam + soft, -kSeam - soft, s.side) * smoothstep(STRAP_START, STRAP_START - 1, z), sleeve);
+    float suede = smoothstep(-kSeam + soft, -kSeam - soft, s.side) * smoothstep(STRAP_START, STRAP_START - 1, z) * (1 - sleeve);
     suede *= 1 - leather;
     float stripe = smoothstep(-kSeam - soft, -kSeam + soft, s.side) * smoothstep(kSeam + soft, kSeam - soft, s.side);
     stripe *= 1 - smoothstep(2, 6, z);
-    float knit = saturate(1 - leather - suede);
+    float knit = saturate(1 - leather - suede - sleeve);
 
     float3 w = pow(abs(rest), 5);
     w /= w.x + w.y + w.z;
@@ -354,9 +350,19 @@ float4 psMain(VsOut i) : SV_Target {
         c.rough += k.rough * leather;
     }
 
+    [branch] if (sleeve > 0.01) {  // dichter Stoff des Anzugs
+        Cloth k = cloth(knitRelief, knitSurface, 24, s.p, dx, dy, w);
+        c.slope += k.slope * sleeve * 0.55;
+        c.shade += k.shade * sleeve * 0.5;
+        c.rough += k.rough * sleeve;
+    }
+
     // Farben (linear)
     float3 color = float3(0.030, 0.031, 0.035) * knit + float3(0.040, 0.039, 0.039) * suede + float3(0.021, 0.021, 0.023) * leather;
-    color = lerp(color, float3(0.060, 0.062, 0.070), sleeve);
+    float edge = s.pixel * 0.5 + 0.1;
+    float3 suit = lerp(suitBase.rgb, suitStripe.rgb, span(form.trim, -10, 10, edge));
+    suit = lerp(suit, suitEdge.rgb, span(abs(form.trim), 12.2, 16, edge));
+    color = lerp(color, suit, sleeve);
     float colored = max(max(stripe * knit, form.print * knit), max(binding, form.tab));
     color = lerp(color, accent * 0.55 + 0.004, colored);
     color *= max(1 + c.shade * lerp(1, 0.9, colored), 0.15);
@@ -370,7 +376,7 @@ float4 psMain(VsOut i) : SV_Target {
     rough = lerp(rough, 0.33, form.silicone);
     rough = lerp(rough, 0.50, max(form.print * knit, form.tab) * 0.8);
     float shine = lerp(0.35, 1.0, max(leather, max(form.silicone, form.print * 0.6)));
-    float fuzz = saturate(knit + suede) * (1 - form.silicone) * (1 - 0.7 * form.print);
+    float fuzz = saturate(knit + suede + 0.5 * sleeve) * (1 - form.silicone) * (1 - 0.7 * form.print);
 
     // Licht: Himmel durch die Frontscheibe, die Sonne, schwaches Gegenlicht
     float3 n = normalize(rest + c.slope - slope);
@@ -379,20 +385,21 @@ float4 psMain(VsOut i) : SV_Target {
     float3 key = toSun.xyz, fill = normalize(float3(0.75, 0.25, 0.60));
     float occlusion = saturate(i.glove.z) * saturate(1 + form.height * 0.35);
     float open = lerp(occlusion, 1, 0.25);
-    float lightKey = lerp(saturate(dot(n, key)), saturate((dot(n, key) + 0.3) / 1.3), fuzz * 0.6) * lerp(occlusion, 1, 0.45);
+    float unshaded = 1 - min(1.25 * shadowStrength, 0.9) * handShadow(i.world, 0.005);
+    float lightKey = lerp(saturate(dot(n, key)), saturate((dot(n, key) + 0.3) / 1.3), fuzz * 0.6) * lerp(occlusion, 1, 0.45) * unshaded;
     float lightFill = saturate((dot(n, fill) + 0.2) / 1.2);
     float daylight = sky.g / 0.76, sunlight = sun.g / 1.81;  // gemessen an einem hellen Tag
     float3 ambient = lerp(ground.rgb, sky.rgb, n.y * 0.5 + 0.5) * open;
     float3 lit = color * (ambient + lightKey * sun.rgb + lightFill * 0.30 * daylight * open);
     float rim = pow(1 - saturate(dot(n, v)), 4);
     lit += fuzz * rim * (color * 0.9 + 0.012) * (0.4 * daylight + lightKey * sunlight) * open;                    // Flaum im Streiflicht
-    lit += shine * (glossy(n, v, key, rough) * 1.216 * sun.rgb + glossy(n, v, fill, rough) * 0.5 * daylight) * occlusion;
+    lit += shine * (glossy(n, v, key, rough) * 1.216 * sun.rgb * unshaded + glossy(n, v, fill, rough) * 0.5 * daylight) * occlusion;
     lit += shine * (1 - rough) * (0.02 + 0.25 * pow(1 - saturate(dot(n, v)), 5)) * ambient * 0.5;  // Spiegelung der Umgebung
 
     // Der Ärmel löst sich in einem feinen Punktmuster auf. So verdeckt er auch dann nichts, wenn man
     // am Arm entlangschaut. Blickt man direkt hinein, bleibt er zu.
     float along = dot(v, normalize(i.axisZ));
-    float visible = max(1 - smoothstep(SLEEVE_FADE, SLEEVE_END - 4, z), smoothstep(0.80, 0.95, along) * step(CUFF_END, z));
+    float visible = max(1 - smoothstep(sleeveRange.x, sleeveRange.y - 4, z), smoothstep(0.80, 0.95, along) * step(CUFF_END, z));
     uint2 pixel = uint2(i.clip.xy) & 3;
     uint mixed = pixel.x ^ pixel.y;
     uint order = ((mixed & 1) << 3) | ((pixel.y & 1) << 2) | (mixed & 2) | ((pixel.y & 2) >> 1);  // Bayer 4x4

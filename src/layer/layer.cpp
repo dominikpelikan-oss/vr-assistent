@@ -270,6 +270,7 @@ private:
         wheel.steering = config.wheel.steeringReversed ? -car.steering : car.steering;
         wheel.gear = car.gear;
         wheel.suitColor = car.suitColor;
+        wheel.suit = car.suit;
         wheel.shake = m_shake.update(car, dt);
         if (config.hands.gameLight) wheel.light = m_sun.update(car, config.wheel.steeringReversed, dt);
         for (uint32_t i = 0; i < info.layerCount && wheel.space == XR_NULL_HANDLE; ++i) {
@@ -282,9 +283,13 @@ private:
                               : config.pad.align ? pressedPadKeys()
                                                  : pressedPadKeys(config.pad, g_status ? g_status->padPressed : 0);
         if (config.pad.enabled) {
-            m_pad.render(next(), m_session, m_device.Get(), m_context.Get(), m_overlay.space(), game * padPose(config.pad.place),
-                         kPadWidth * 1e-5f * config.pad.place.sizePercent, kPadHeight * 1e-5f * config.pad.place.sizePercent, padImage, keys, m_quads);
+            const ShadowPanel panel{game * padPose(config.pad.place), kPadWidth * 1e-5f * config.pad.place.sizePercent,
+                                    kPadHeight * 1e-5f * config.pad.place.sizePercent};
+            m_pad.render(next(), m_session, m_device.Get(), m_context.Get(), m_overlay.space(), panel.pose, panel.width, panel.height, padImage, keys, m_quads);
+            wheel.panel = panel;
         }
+        constexpr uint32_t kMostLayers = 9;  // Buttonbox, Umriss, Hände, Anleitung, dazu die Schatten
+        wheel.shadows = info.layerCount + kMostLayers <= m_maxLayers;
         if (const auto space = m_overlay.spacePose(info.displayTime, wheel.space)) {
             m_depth.update(next(), m_device.Get(), m_context.Get(), info, *space);
             shareDepth(car, place, now);

@@ -47,6 +47,7 @@ float4 psMain(V v) : SV_Target { return float4(tint.rgb * (0.5 + 0.5 * saturate(
         box({{}, {0, -0.60f, -1.1f}}, 1.2f, 0.35f);                                 // Spritzwand
         box({axisAngle({0, 1, 0}, radians(90)), {-0.65f, -0.4f, -0.6f}}, 1, 0.35f);  // Türen
         box({axisAngle({0, 1, 0}, radians(-90)), {0.75f, -0.4f, -0.6f}}, 1, 0.35f);
+        box({axisAngle({1, 0, 0}, radians(-90)), {0, -0.55f, -0.40f}}, 0.28f, 0.35f);  // Beine und Sitz
         m_size = size;
         m_color = color;
         m_device = device;

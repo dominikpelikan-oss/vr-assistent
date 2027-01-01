@@ -1,6 +1,6 @@
-// Rennhandschuh: wird einmalig aus einer Distanzfunktion erzeugt (keine Modelldateien nötig)
-// und danach pro Bild über die gemessenen Knochen des Sensors verformt. Form und Aufbau
-// (Knöchelpolster, Klettlasche, Stulpe) entstehen hier, Stoffe und Nähte im Shader.
+// Rennhandschuh samt Ärmel: wird einmalig berechnet (keine Modelldateien nötig) und danach pro Bild
+// über die gemessenen Knochen des Sensors verformt. Form und Aufbau (Knöchelpolster, Klettlasche,
+// Stulpe, Falten im Ärmel) entstehen hier, Stoffe und Nähte im Shader.
 #pragma once
 
 #include <cstdint>
@@ -11,12 +11,19 @@
 namespace vra {
 
 constexpr int kArmBone = kFingers * kFingerBones;
-constexpr int kBones = kArmBone + 1;
+constexpr int kElbowBone = kArmBone + 1;  // wie der Arm, aber um die wirkliche Länge des Unterarms verschoben
+constexpr int kBones = kElbowBone + 1;
 
 // Maße entlang des Unterarms in mm (z in Ruhehaltung), gemeinsam mit dem Shader genutzt.
 constexpr float kStrapStart = 16, kStrapEnd = 38;  // Klettlasche
 constexpr float kCuffEnd = 57;                     // Ende der Stulpe, danach Ärmel des Rennanzugs
-constexpr float kSleeveFade = 95, kSleeveEnd = 150;  // ab hier blendet der Ärmel aus bzw. ist er weg
+constexpr float kElbow = 260;
+constexpr float kSleeveEnd = 312;                  // bis hierher reicht das Modell, mit gerundetem Ellbogen
+// Ab wo der Ärmel ausblendet und wo er ganz weg ist: am Ellbogen oder, auf Wunsch, kurz hinter der Hand.
+struct SleeveRange {
+    float fade, end;
+};
+constexpr SleeveRange sleeveRange(bool forearms) { return forearms ? SleeveRange{238, 300} : SleeveRange{95, 150}; }
 
 struct HandVertex {
     Vec3 position;       // rechte Hand in Ruhehaltung, Meter, Handgelenk im Ursprung
@@ -38,6 +45,9 @@ struct HandMesh {
 Hand bindHand();
 
 HandMesh buildHandMesh();
+
+// Wo diese Stelle des Ärmels (mm wie oben) bei der gemessenen Hand liegt, auf der Achse des Unterarms.
+Vec3 sleevePoint(const Hand& hand, float z);
 
 // Knochenmatrizen Ruhehaltung -> gemessene Hand. Linke Hände werden dabei gespiegelt.
 void computeSkin(const Hand& hand, Mat34 (&skin)[kBones]);

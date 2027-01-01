@@ -2,6 +2,7 @@
 // Arbeitet auf dem rohen Speicherabbild, damit es ohne iRacing prüfbar bleibt.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <span>
@@ -21,6 +22,10 @@ enum class Field {
     Traction, Traction2, Abs, BrakeBias, EngineMap, RollFront, RollRear, LimiterSwitch, EngineWarnings, FuelLevel, Count
 };
 
+// Die drei Farben des Rennanzugs in der Reihenfolge von iRacing, 0xRRGGBB. -1: unbekannt.
+using SuitColors = std::array<int, 3>;
+constexpr SuitColors kNoSuit{-1, -1, -1};
+
 // Wo die gesuchten Werte stehen. Ändert sich selten und wird abseits des Bildtakts bestimmt.
 struct TelemetryLayout {
     struct Place {
@@ -29,11 +34,13 @@ struct TelemetryLayout {
     };
     std::string car;  // so nennt iRacing das Auto
     int suitColor = -1;  // auffälligste Farbe des Rennanzugs als 0xRRGGBB, -1: keine
+    SuitColors suit = kNoSuit;
     Place fields[static_cast<size_t>(Field::Count)];
 };
 TelemetryLayout readTelemetryLayout(std::span<const uint8_t> memory);
 // Aus der Beschreibung des Anzugs, etwa "3,111111,ffcc00,ffffff" (Muster und drei Farben).
 int suitColor(std::string_view design);
+SuitColors suitColors(std::string_view design);
 
 // Sonne und Wetter im Spiel.
 struct SceneState {
@@ -54,6 +61,7 @@ struct CarState {
     Vec3 accel;            // Beschleunigung des Autos samt Erdanziehung, m/s² (x = rechts, y = oben, z = nach hinten)
     float rumbleHz = 0;    // Ein Reifen fährt über einen Kerb: so oft je Sekunde trifft er eine Rippe
     int suitColor = -1;    // siehe TelemetryLayout
+    SuitColors suit = kNoSuit;
 };
 CarState readCarState(std::span<const uint8_t> memory, const TelemetryLayout& layout);
 

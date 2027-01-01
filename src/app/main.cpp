@@ -879,6 +879,12 @@ void App::drawHandsTab() {
     c |= ImGui::Checkbox("Licht wie im Spiel (Sonnenstand, Wolken, Regen)", &h.gameLight);
     c |= ImGui::Checkbox("Vom Cockpit verdecken lassen (Tiefenbild von iRacing)", &h.gameDepth);
     ImGui::SetItemTooltip("Fehlt es, verdeckt nur das nachgebaute Lenkrad die Hände. Abschalten, falls Teile der Hände fehlen.");
+    c |= ImGui::Checkbox("Ganze Unterarme zeigen", &h.forearms);
+    ImGui::SetItemTooltip("Ärmel bis zum Ellbogen. Abschalten, falls der Sensor deine Ellbogen schlecht trifft oder die Arme Anzeigen verdecken.");
+    float shadows = h.shadows * 100;
+    c |= ImGui::SliderFloat("Schatten", &shadows, 0, 100, "%.0f %%");
+    h.shadows = shadows / 100;
+    ImGui::SetItemTooltip("Hände und Arme werfen Schatten auf sich selbst, die Buttonbox und das Cockpit. Für das Cockpit muss iRacing sein\nTiefenbild abgeben. 0 schaltet es ab.");
     float shake = h.shake * 100;
     c |= ImGui::SliderFloat("Erschütterungen", &shake, 0, 200, "%.0f %%");
     h.shake = shake / 100;
@@ -1425,7 +1431,7 @@ void App::renderPreview(bool withWheel) {
         }
     }
     m_previewRenderer.render(m_context.Get(), {hands, count}, view, {0, 0, 0},
-                             m_config.hands, 1.0f, m_preview.Get(), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, kPreviewSize,
+                             m_config.hands, 1.0f, m_preview.Get(), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, kPreviewSize, kPreviewSize,
                              withWheel ? &wheel : nullptr);
 }
 

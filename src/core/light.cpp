@@ -24,6 +24,7 @@ SceneLight sceneLight(float altitude, float azimuth, float heading, int skies, f
     constexpr float kDirect[] = {1, 0.75f, 0.35f, 0.05f}, kGray[] = {0, 0.25f, 0.6f, 0.9f}, kDiffuse[] = {1, 1.02f, 0.95f, 0.8f};
 
     SceneLight light;
+    light.roof = roof;
     light.toSun = {std::sin(relative) * std::cos(altitude), std::max(up, 0.02f), -std::cos(relative) * std::cos(altitude)};
     light.toSun = normalizeOr(light.toSun, {0, 1, 0});
 
@@ -60,6 +61,7 @@ SceneLight SunLight::update(const CarState& car, bool steeringReversed, float dt
     m_light.sun = lerp(m_light.sun, next.sun, t);
     m_light.sky = lerp(m_light.sky, next.sky, t);
     m_light.ground = lerp(m_light.ground, next.ground, t);
+    m_light.roof = next.roof;
     m_known = true;
     return m_light;
 }

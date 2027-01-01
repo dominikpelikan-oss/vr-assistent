@@ -12,6 +12,7 @@ struct SceneLight {
     Vec3 sun{1.90f, 1.81f, 1.68f};
     Vec3 sky{0.70f, 0.76f, 0.87f};      // Umgebungslicht von oben
     Vec3 ground{0.24f, 0.22f, 0.21f};   // und von unten
+    bool roof = true;                   // geschlossenes Auto
 };
 
 class SunLight {

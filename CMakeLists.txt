@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(VrAssistent VERSION 0.9.0 LANGUAGES C CXX)
+project(VrAssistent VERSION 0.10.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,7 @@ add_library(core STATIC
     src/core/holo_window.cpp
     src/core/light.cpp
     src/core/pad.cpp
+    src/core/shadow.cpp
     src/core/telemetry.cpp
     src/core/wheel.cpp)
 target_include_directories(core PUBLIC src)
@@ -81,12 +82,14 @@ add_library(vrwin STATIC
     src/win/game_depth.cpp
     src/win/gpu_timer.cpp
     src/win/hand_renderer.cpp
+    src/win/hand_shadow.cpp
     src/win/hint_image.cpp
     src/win/leap_source.cpp
     src/win/lettering.cpp
     src/win/pad_image.cpp
     src/win/pad_input.cpp
     src/win/pad_overlay.cpp
+    src/win/scene_binding.cpp
     src/win/telemetry_source.cpp
     src/win/xr_api.cpp)
 target_link_libraries(vrwin PUBLIC core OpenXR::headers d3d11 shell32 ole32 user32 gdi32)

@@ -36,6 +36,8 @@ struct HandConfig {
     float color[3] = {0.05f, 0.45f, 0.95f};  // Akzentfarbe der Handschuhe (sRGB)
     bool suitColor = true;  // stattdessen die Farbe des Rennanzugs, wenn iRacing eine nennt
     float shake = 1;        // Erschütterungen der Straße, 0 = aus
+    bool forearms = true;   // Ärmel bis zum Ellbogen, sonst nur ein kurzes Stück
+    float shadows = 1;      // Schatten auf Cockpit und Händen, 0 = aus
     bool keepOnWheel = true;   // verliert der Sensor eine Hand, hält sie das Lenkrad
     bool shiftPaddles = true;  // beim Schalten die Wippe ziehen
     float predictionMs = 10;

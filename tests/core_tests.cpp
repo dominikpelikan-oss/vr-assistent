@@ -18,6 +18,7 @@
 #include "core/pad.h"
 #include "core/resolution.h"
 #include "core/road_shake.h"
+#include "core/shadow.h"
 #include "core/telemetry.h"
 #include "core/wheel.h"
 #include "core/wheel_finder.h"
@@ -149,8 +150,85 @@ static void testMesh() {
         if (dot(n, a.normal + b.normal + c.normal) < 0) ++inverted;
     }
     std::printf("Volumen: %.0f cm3, verdrehte Dreiecke: %d\n", volume * 1e6, inverted);
-    CHECK(volume * 1e6 > 300 && volume * 1e6 < 900);
+    CHECK(volume * 1e6 > 900 && volume * 1e6 < 1600);  // Hand und Unterarm samt Ärmel
     CHECK(inverted < static_cast<int>(mesh.indices.size() / 3 / 200));
+}
+
+static Vec3 clip(const Mat44& m, Vec3 p) {
+    float r[4];
+    for (int i = 0; i < 4; ++i) r[i] = m.m[i][0] * p.x + m.m[i][1] * p.y + m.m[i][2] * p.z + m.m[i][3];
+    return {r[0] / r[3], r[1] / r[3], r[2] / r[3]};
+}
+
+static void testForearm() {
+    // Der Ärmel folgt dem gemessenen Ellbogen, auch gestreckt und gespiegelt; die Stulpe behält ihre Maße.
+    for (const float len : {0.21f, 0.26f, 0.32f}) {
+        for (const bool left : {false, true}) {
+            Hand hand = bindHand();
+            hand.elbow = Vec3{0.05f, -0.03f, 0.25f} * (len / length(Vec3{0.05f, -0.03f, 0.25f}));
+            if (left) hand = mirroredHand(hand);
+            hand = transformHand({axisAngle({0.3f, 1, 0.1f}, 0.7f), {0.1f, -0.3f, -0.4f}}, hand);
+            Mat34 skin[kBones];
+            computeSkin(hand, skin);
+            CHECK(near(transform(skin[kElbowBone], {0, 0, kElbow * 0.001f}), hand.elbow, 1e-3f));
+            CHECK(near(transform(skin[kArmBone], {0, 0, 0}), hand.wrist, 1e-3f));
+            CHECK(near(sleevePoint(hand, kElbow), hand.elbow, 1e-3f));
+            CHECK(near(length(sleevePoint(hand, kCuffEnd) - hand.wrist), kCuffEnd * 0.001f, 1e-3f));
+            // Das Fenster liegt längs des Arms und fasst ihn ganz, aus beiden Augen gesehen.
+            const Vec3 eyes[2] = {{-0.032f, 0, 0}, {0.032f, 0, 0}};
+            HoloWindow w;
+            CHECK(w.update(hand, eyes, true) && !w.update(hand, eyes, true) && w.aspect == 2);
+            for (const Vec3& eye : eyes) {
+                Mat44 m;
+                CHECK(w.projection(eye, m));
+                for (const float z : {0.0f, 100.0f, 200.0f, sleeveRange(true).end}) {
+                    const Vec3 c = clip(m, sleevePoint(hand, z));
+                    CHECK(std::fabs(c.x) < 1 && std::fabs(c.y) < 1);
+                }
+                for (const auto& finger : hand.joints)
+                    for (const Vec3& j : finger) CHECK(std::fabs(clip(m, j).x) < 1 && std::fabs(clip(m, j).y) < 1);
+            }
+            CHECK(w.update(hand, eyes, false) && w.aspect == 1);  // umgeschaltet
+        }
+    }
+    // Ohne brauchbaren Ellbogen gilt eine übliche Länge.
+    Hand odd = bindHand();
+    odd.elbow = odd.wrist;
+    CHECK(near(length(sleevePoint(odd, kElbow) - odd.wrist), kElbow * 0.001f, 1e-3f));
+}
+
+static void testShadow() {
+    // Sonne: kräftig und scharf. Bedeckt: weich und schwach. Nacht: kaum etwas.
+    const ShadowLight sunny = shadowLight(sceneLight(radians(35), 0, 0, 0, 0, true)), open = shadowLight(sceneLight(radians(35), 0, 0, 0, 0, false));
+    const ShadowLight cloudy = shadowLight(sceneLight(radians(35), 0, 0, 3, 0.5f, true)), night = shadowLight(sceneLight(radians(-30), 0, 0, 0, 0, true));
+    CHECK(sunny.strength > 0.5f && sunny.strength < 0.8f && cloudy.strength > 0.1f && cloudy.strength < 0.35f && night.strength < 0.05f);
+    CHECK(open.spread < sunny.spread && sunny.spread < cloudy.spread);
+    CHECK(near(length(sunny.direction), 1, 1e-3f) && dot(sunny.direction, {0, 0.57f, -0.82f}) > 0.95f && cloudy.direction.y > 0.8f);
+
+    Hand hands[2] = {transformHand({axisAngle({1, 0, 0}, 0.5f), {0.18f, -0.3f, -0.45f}}, bindHand()), {}};
+    hands[1] = mirroredHand(hands[0]);
+    for (const Vec3 sun : {Vec3{0, 1, 0}, Vec3{0, 0, 1}, Vec3{-1, 0.1f, 0}, sunny.direction}) {
+        const LightView view = lightView(hands, sun, true);
+        const Mat44 m = view.projection();
+        for (const Hand& hand : hands) {
+            for (const Vec3 p : {hand.joints[1][4], hand.joints[0][4], hand.wrist, hand.elbow}) {
+                const Vec3 c = clip(m, p);
+                CHECK(std::fabs(c.x) < 1 && std::fabs(c.y) < 1 && c.z > 0 && c.z < 1);
+                CHECK(clip(m, p + view.toLight * 0.02f).z < c.z);  // näher an der Sonne = kleiner
+            }
+        }
+        CHECK(near(cross(view.x, view.y), view.toLight, 1e-3f) && view.half < 0.6f);
+    }
+    // Im Fenster liegt auch, worauf der Schatten fällt.
+    const Vec3 eyes[2] = {{-0.032f, 0, 0}, {0.032f, 0, 0}};
+    HoloWindow w;
+    CHECK(updateShadowWindow(w, hands, sunny, true, eyes) && !updateShadowWindow(w, hands, sunny, true, eyes));
+    Mat44 m;
+    CHECK(w.projection(eyes[0], m) && w.aspect == kShadowAspect);
+    for (const Hand& hand : hands) {
+        const Vec3 c = clip(m, hand.palm - sunny.direction * 0.15f);
+        CHECK(std::fabs(c.x) < 1 && std::fabs(c.y) < 1);
+    }
 }
 
 static void testSkin() {
@@ -179,12 +257,6 @@ static void testSkin() {
     for (const Mat34& m : skin)
         for (const auto& row : m.m)
             for (float v : row) CHECK(std::isfinite(v));
-}
-
-static Vec3 clip(const Mat44& m, Vec3 p) {
-    float r[4];
-    for (int i = 0; i < 4; ++i) r[i] = m.m[i][0] * p.x + m.m[i][1] * p.y + m.m[i][2] * p.z + m.m[i][3];
-    return {r[0] / r[3], r[1] / r[3], r[2] / r[3]};
 }
 
 static void testHoloWindow() {
@@ -1156,6 +1228,8 @@ int main() {
     testMount();
     testMesh();
     testSkin();
+    testForearm();
+    testShadow();
     testHoloWindow();
     testTelemetry();
     testIni();

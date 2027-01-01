@@ -24,7 +24,7 @@ bool HandOverlay::init(const XrApi& api, XrInstance instance, XrSession session,
         destroy();
         return false;
     }
-    if (!m_renderer.init(device, mesh)) {
+    if (!m_renderer.init(device, mesh) || !m_shadowMap.init(device) || !m_shadow.init(device)) {
         destroy();
         return false;
     }
@@ -36,6 +36,7 @@ void HandOverlay::destroy() {
         for (Swapchain& s : slot.images) s.destroy();
     }
     for (Swapchain& s : m_outline) s.destroy();
+    for (Swapchain& s : m_shadowImages) s.destroy();
     if (m_view != XR_NULL_HANDLE) m_api->DestroySpace(m_view);
     if (m_local != XR_NULL_HANDLE) m_api->DestroySpace(m_local);
     m_view = m_local = XR_NULL_HANDLE;
@@ -163,19 +164,21 @@ int HandOverlay::pressingSide(const KeyPress& press, const WheelHold& hold, cons
 }
 
 bool HandOverlay::submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window,
-                         Swapchain (&images)[2], const Vec3 (&eyes)[2], const HandConfig& style, float alpha,
+                         Swapchain (&images)[2], const Vec3 (&eyes)[2], const HandStyle& style, float alpha,
                          const WheelView* wheel, const WheelInput& input, const SceneLight& light, std::vector<XrCompositionLayerQuad>& layers) {
     const bool stereo = style.mode == HandMode::Stereo;
+    // Mit Unterarm ist das Bild breiter, hat aber etwa gleich viele Bildpunkte.
     const auto size = static_cast<uint32_t>(style.resolution);
+    const uint32_t width = window.aspect > 1 ? size / 4 * 6 : size, height = window.aspect > 1 ? size / 4 * 3 : size;
     for (int eye = 0; eye < (stereo ? 2 : 1); ++eye) {
         // Liegt die Tiefe des Spiels vor, verdeckt sie die Hand genauer als das nachgebaute Lenkrad.
         const std::span<const DepthView> depth = input.depth && style.gameDepth ? input.depth->eye(eye) : std::span<const DepthView>{};
         const WheelView* shown = depth.empty() || (wheel && wheel->opacity > 0) ? wheel : nullptr;
         Swapchain& image = images[eye];
-        if ((image.width() != size || !image.valid()) && !image.create(*m_api, m_session, size, size)) return false;
+        if ((image.width() != width || image.height() != height || !image.valid()) && !image.create(*m_api, m_session, width, height)) return false;
         ID3D11Texture2D* target = image.acquire();
         if (!target ||
-            !m_renderer.render(context, hands, window, eyes[eye], style, alpha, target, image.format(), size, shown, light, depth) ||
+            !m_renderer.render(context, hands, window, eyes[eye], style, alpha, target, image.format(), width, height, shown, light, depth, &m_shadowMap) ||
             !image.release()) {
             return false;
         }
@@ -185,7 +188,40 @@ bool HandOverlay::submit(ID3D11DeviceContext* context, std::span<const Hand> han
         quad.eyeVisibility = !stereo ? XR_EYE_VISIBILITY_BOTH : (eye == 0 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT);
         quad.subImage = image.subImage();
         quad.pose = toXr(window.pose);
-        quad.size = {window.halfSize * 2, window.halfSize * 2};
+        quad.size = {window.halfWidth() * 2, window.halfSize * 2};
+        layers.push_back(quad);
+    }
+    return true;
+}
+
+bool HandOverlay::submitShadows(ID3D11DeviceContext* context, std::span<const Hand> hands, const Vec3 (&eyes)[2], const HandStyle& style,
+                                const ShadowLight& light, const WheelInput& input, std::vector<XrCompositionLayerQuad>& layers) {
+    // Worauf sie fallen, sagt das Tiefenbild des Spiels. Ohne das bleibt nur die Buttonbox.
+    const bool depth = input.depth && style.gameDepth && !input.depth->eye(0).empty() && !input.depth->eye(1).empty();
+    if (hands.empty() || !input.shadows || style.mode != HandMode::Stereo || !(depth || input.panel) || light.strength * style.shadows < 0.01f) {
+        m_shadowWindow.halfSize = 0;
+        return true;
+    }
+    updateShadowWindow(m_shadowWindow, hands, light, style.forearms, eyes);
+    // Weiche Schatten brauchen weniger Bildpunkte als die Hände.
+    const auto height = static_cast<uint32_t>(style.resolution) / 8 * 4, width = height / 2 * 3;
+    for (int eye = 0; eye < 2; ++eye) {
+        Swapchain& image = m_shadowImages[eye];
+        if ((image.width() != width || image.height() != height || !image.valid()) && !image.create(*m_api, m_session, width, height)) return false;
+        ID3D11Texture2D* target = image.acquire();
+        if (!target ||
+            !m_shadow.render(context, m_shadowMap, light, m_shadowWindow, eyes[eye], target, image.format(), width, height,
+                             depth ? input.depth->eye(eye) : std::span<const DepthView>{}, input.panel) ||
+            !image.release()) {
+            return false;
+        }
+        XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        quad.space = m_local;
+        quad.eyeVisibility = eye == 0 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT;
+        quad.subImage = image.subImage();
+        quad.pose = toXr(m_shadowWindow.pose);
+        quad.size = {m_shadowWindow.halfWidth() * 2, m_shadowWindow.halfSize * 2};
         layers.push_back(quad);
     }
     return true;
@@ -255,7 +291,8 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
                                         side == m_pressSide ? &*input.press : nullptr);
     }
 
-    HandConfig style = config.hands;
+    HandStyle style = config.hands;
+    style.suit = input.suit;
     if (style.suitColor && input.suitColor >= 0) {
         for (int i = 0; i < 3; ++i) style.color[i] = static_cast<float>(input.suitColor >> (16 - 8 * i) & 255) / 255;
     }
@@ -283,12 +320,16 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
         const Vec3 x = normalizeOr(cross({0, 1, 0}, z), {1, 0, 0});
         window.pose.q = fromAxes(x, cross(z, x), z);
         window.halfSize = 0.2f * wheel->scale;
-        WheelView visible = *wheel;
-        visible.opacity = 0.6f;
-        visible.color[1] = 0.8f;  // grün, das kommt im Cockpit sonst kaum vor
-        ok = submit(context, {}, window, m_outline, eyes, style, 1, &visible, input, light, layers);
+        WheelView traced = *wheel;
+        traced.opacity = 0.6f;
+        traced.color[1] = 0.8f;  // grün, das kommt im Cockpit sonst kaum vor
+        m_shadowMap.clear();
+        ok = submit(context, {}, window, m_outline, eyes, style, 1, &traced, input, light, layers);
     }
-    for (int side = 0; side < 2 && ok; ++side) {
+    Hand visible[2];
+    float alphas[2];
+    size_t count = 0;
+    for (int side = 0; side < 2; ++side) {
         Slot& slot = m_slots[side];
         slot.alpha = clampf(slot.alpha + (shown[side] ? dt / 0.10f : -dt / 0.20f), 0, 1);
         if (slot.alpha <= 0) {
@@ -296,9 +337,17 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
             if (!shown[side]) slot.hand.reset();
             continue;
         }
-        const Hand hand = transformHand({{}, rotate(game.q, input.shake) * config.hands.shake}, slot.hand.shown());
-        slot.window.update(hand, eyes);
-        ok = submit(context, {&hand, 1}, slot.window, slot.images, eyes, style, slot.alpha, wheel, input, light, layers);
+        visible[count] = transformHand({{}, rotate(game.q, input.shake) * config.hands.shake}, slot.hand.shown());
+        alphas[count++] = slot.alpha;
+    }
+    // Erst die Schatten, darüber die Hände
+    const ShadowLight sun = shadowLight(light);
+    ok = ok && m_shadowMap.cast(context, m_renderer, {visible, count}, {alphas, count}, sun, style.shadows, style);
+    ok = ok && submitShadows(context, {visible, count}, eyes, style, sun, input, layers);
+    for (size_t i = 0; i < count && ok; ++i) {
+        Slot& slot = m_slots[visible[i].left ? 0 : 1];
+        slot.window.update(visible[i], eyes, style.forearms);
+        ok = submit(context, {&visible[i], 1}, slot.window, slot.images, eyes, style, slot.alpha, wheel, input, light, layers);
     }
     if (timed) m_timer.end(context);
     if (!ok) {

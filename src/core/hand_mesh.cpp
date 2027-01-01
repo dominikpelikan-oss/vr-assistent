@@ -39,8 +39,9 @@ BoneFrame makeFrame(Vec3 a, Vec3 b, Vec3 up, float radius) {
 
 // Knochenachsen nur aus Gelenkpositionen und Handflächennormale. Die Rollachse wird vom
 // Handrücken aus entlang der Fingerkette mitgeführt, damit sie auch bei Faust stabil bleibt.
-std::array<BoneFrame, kBones> makeFrames(const Hand& h) {
-    std::array<BoneFrame, kBones> frames;
+using Frames = std::array<BoneFrame, kArmBone + 1>;
+Frames makeFrames(const Hand& h) {
+    Frames frames;
     const Vec3 back = -h.palmNormal;
     const Vec3 palmForward = normalizeOr(h.joints[2][1] - h.wrist, {0, 0, -1});
     for (int f = 0; f < kFingers; ++f) {
@@ -55,10 +56,15 @@ std::array<BoneFrame, kBones> makeFrames(const Hand& h) {
             frames[f * kFingerBones + b] = makeFrame(p0, p1, up, h.radius[f][b]);
         }
     }
-    // Der Unterarm wird nur als kurzer Bund gezeigt, seine Länge spielt keine Rolle.
+    // Um seine wirkliche Länge kümmert sich der Ellbogen (computeSkin), sonst würde auch die Stulpe gestreckt.
     const Vec3 toElbow = normalizeOr(h.elbow - h.wrist, -palmForward);
     frames[kArmBone] = makeFrame(h.wrist, h.wrist + toElbow, back, h.armRadius);
     return frames;
+}
+
+float forearmLength(const Hand& h) {
+    const float len = length(h.elbow - h.wrist);
+    return len > 0.12f ? clampf(len, 0.20f, 0.34f) : kElbow * kMm;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -181,7 +187,7 @@ struct Shape {
 // Gewichte und Handschuhdaten
 
 void assignWeights(const Shape& shape, const Hand& bind, HandVertex& v) {
-    std::array<float, kBones> dist;
+    std::array<float, kArmBone + 1> dist;
     dist.fill(1.0f);
     for (int f = 0; f < kFingers; ++f) {
         if (f > 0) {
@@ -197,7 +203,7 @@ void assignWeights(const Shape& shape, const Hand& bind, HandVertex& v) {
 
     struct Candidate { int bone; float w; };
     std::vector<Candidate> candidates;
-    for (int i = 0; i < kBones; ++i) {
+    for (int i = 0; i <= kArmBone; ++i) {
         const int finger = i / kFingerBones, joint = i % kFingerBones;
         bool allowed;
         if (i == kArmBone || best == kArmBone) {
@@ -275,6 +281,78 @@ void assignGlove(const Shape& shape, const Hand& bind, HandVertex& v) {
     v.occlusion = open / sum;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Ärmel des Rennanzugs: kommt unter der Stulpe hervor und reicht bis über den Ellbogen.
+
+constexpr float kSleeveStart = kCuffEnd - 5;  // steckt noch in der Stulpe
+
+// Wie tief eine Falte an dieser Stelle einschneidet, 0 bis 1.
+float crease(float z, float angle) {
+    const float phase = z * 0.115f + 0.9f * std::sin(angle + 0.7f) + 0.55f * std::sin(2 * angle - z * 0.021f) + 0.35f * std::sin(3 * angle + z * 0.05f);
+    const float deep = 1 - std::fabs(std::sin(phase));
+    return deep * deep * (0.55f + 0.45f * std::sin(angle * 1.5f + z * 0.033f + 1));
+}
+
+// angle: 0 = Handrücken, in Richtung +x. Ergebnis in mm.
+Vec3 sleeveSurface(float z, float angle) {
+    // Halbe Breite des Ärmels entlang des Arms: eng an der Stulpe, am Muskel am dicksten.
+    constexpr float kShape[][2] = {{kSleeveStart, 24.5f}, {62, 29}, {80, 32}, {120, 36}, {170, 42}, {215, 45}, {260, 45}, {290, 41}, {kSleeveEnd, 0}};
+    constexpr int kCount = static_cast<int>(std::size(kShape));
+    int i = 0;
+    while (i + 2 < kCount && z > kShape[i + 1][0]) ++i;
+    float wide;
+    if (i == kCount - 2) {  // Ende als Halbkugel
+        const float t = clampf((z - kShape[i][0]) / (kSleeveEnd - kShape[i][0]), 0, 1);
+        wide = kShape[i][1] * std::sqrt(std::max(1 - t * t, 0.0f));
+    } else {  // glatt durch alle Stützstellen
+        const auto slope = [&](int k) {
+            k = std::clamp(k, 1, kCount - 3);
+            return (kShape[k + 1][1] - kShape[k - 1][1]) / (kShape[k + 1][0] - kShape[k - 1][0]);
+        };
+        const float h = kShape[i + 1][0] - kShape[i][0], t = (z - kShape[i][0]) / h, t2 = t * t, t3 = t2 * t;
+        wide = (2 * t3 - 3 * t2 + 1) * kShape[i][1] + (t3 - 2 * t2 + t) * h * slope(i) + (3 * t2 - 2 * t3) * kShape[i + 1][1] + (t3 - t2) * h * slope(i + 1);
+    }
+    const float flat = 1.35f - 0.23f * smoothStep(70, 190, z);  // am Handgelenk flacher als am Ellbogen
+    // Der Stoff wirft Falten: über der Stulpe gestaucht, am Ellbogen in der Beuge am stärksten.
+    const float deep = smoothStep(60, 72, z) * (1.1f + 0.9f * (1 - smoothStep(75, 110, z)) + 1.2f * smoothStep(165, 235, z));
+    wide -= deep * crease(z, angle) * std::min(wide / 20, 1.0f);
+    return {wide * std::sin(angle), wide * std::cos(angle) / flat, z};
+}
+
+void addSleeve(HandMesh& mesh) {
+    constexpr int kAround = 64, kAlong = 84;
+    const auto first = static_cast<uint32_t>(mesh.vertices.size());
+    for (int ring = 0; ring <= kAlong; ++ring) {
+        // Am runden Ende liegen die Ringe dichter.
+        const float t = static_cast<float>(ring) / kAlong, even = kSleeveStart + (kSleeveEnd - kSleeveStart) * t;
+        const float z = ring == kAlong ? kSleeveEnd - 0.01f : std::min(even + 4.0f * smoothStep(0.85f, 1, t) * (1 - t) * 10, kSleeveEnd - 0.01f);
+        for (int step = 0; step < kAround; ++step) {
+            const float angle = 2 * kPi * step / kAround;
+            HandVertex v{};
+            const Vec3 p = sleeveSurface(z, angle);
+            v.position = p * kMm;
+            const Vec3 along = sleeveSurface(std::min(z + 0.8f, kSleeveEnd - 0.005f), angle) - sleeveSurface(z - 0.8f, angle);
+            const Vec3 around = sleeveSurface(z, angle + 0.02f) - sleeveSurface(z, angle - 0.02f);
+            v.normal = ring == kAlong ? Vec3{0, 0, 1} : normalizeOr(cross(along, around), {0, 0, 1});
+            v.pad = -6;
+            v.joint = -1;
+            v.side = 10.5f * std::asin(clampf(v.normal.y, -1, 1));
+            v.occlusion = (1 - 0.5f * crease(z, angle) * smoothStep(60, 72, z)) * (0.35f + 0.65f * smoothStep(kCuffEnd, kCuffEnd + 9, z));
+            // Zwischen Stulpe und Ellbogen gleichmäßig gestreckt
+            const int elbow = static_cast<int>(clampf((z - 75) / (kElbow - 75), 0, 1) * 255 + 0.5f);
+            v.bones[0] = kArmBone, v.bones[1] = kElbowBone;
+            v.weights[0] = static_cast<uint8_t>(255 - elbow), v.weights[1] = static_cast<uint8_t>(elbow);
+            mesh.vertices.push_back(v);
+        }
+    }
+    for (uint32_t ring = 0; ring < kAlong; ++ring) {
+        for (uint32_t step = 0; step < kAround; ++step) {
+            const uint32_t next = (step + 1) % kAround, a = first + ring * kAround, b = a + kAround;
+            for (const uint32_t i : {a + step, b + next, a + next, a + step, b + step, b + next}) mesh.indices.push_back(i);
+        }
+    }
+}
+
 }  // namespace
 
 Hand bindHand() {
@@ -312,7 +390,7 @@ HandMesh buildHandMesh() {
     const Shape shape(bind);
     const float cell = 1.5f * kMm;
     const Vec3 lo{-93 * kMm, -42 * kMm, -186 * kMm};
-    const int nx = 111, ny = 51, nz = 201;
+    const int nx = 111, ny = 51, nz = 174;  // endet im Ärmel, der den Rest übernimmt
     const auto at = [&](int x, int y, int z) { return lo + Vec3{float(x), float(y), float(z)} * cell; };
     const auto id = [&](int x, int y, int z) { return (z * ny + y) * nx + x; };
 
@@ -386,21 +464,23 @@ HandMesh buildHandMesh() {
         }
     }
 
-    // Der Ärmel ist ein glattes Rohr. Statt dafür mehr Gitter zu berechnen, wird sein Ende gestreckt.
-    constexpr float kStart = (kCuffEnd + 6) * kMm;
-    float end = kStart + cell;
-    for (const HandVertex& v : mesh.vertices) end = std::max(end, v.position.z);
+    // Hinter der Stulpe verschwindet der Handschuh im Ärmel.
     for (HandVertex& v : mesh.vertices) {
-        if (v.position.z <= kStart) continue;
-        const float t = (v.position.z - kStart) / (end - kStart);
-        const float widen = 1 + 0.10f * t;  // zum Ellbogen hin dicker
-        v.position = {v.position.x * widen, v.position.y * widen, kStart + t * (kSleeveEnd * kMm - kStart)};
+        const float shrink = 1 - 0.14f * smoothStep(kCuffEnd + 1.6f, kCuffEnd + 6, v.position.z / kMm);
+        v.position.x *= shrink;
+        v.position.y *= shrink;
     }
+    addSleeve(mesh);
     return mesh;
 }
 
+Vec3 sleevePoint(const Hand& hand, float z) {
+    const Vec3 toElbow = normalizeOr(hand.elbow - hand.wrist, {0, 0, 1});
+    return hand.wrist + toElbow * (z * kMm + (forearmLength(hand) - kElbow * kMm) * clampf((z - 75) / (kElbow - 75), 0, 1));
+}
+
 void computeSkin(const Hand& hand, Mat34 (&skin)[kBones]) {
-    static const std::array<BoneFrame, kBones> bind = makeFrames(bindHand());
+    static const Frames bind = makeFrames(bindHand());
 
     // Linke Hände an der yz-Ebene spiegeln, als rechte Hand berechnen und zurückspiegeln.
     Hand h = hand;
@@ -413,8 +493,8 @@ void computeSkin(const Hand& hand, Mat34 (&skin)[kBones]) {
         for (auto& finger : h.joints)
             for (Vec3& j : finger) mirror(j);
     }
-    const std::array<BoneFrame, kBones> live = makeFrames(h);
-    for (int i = 0; i < kBones; ++i) {
+    const Frames live = makeFrames(h);
+    for (int i = 0; i <= kArmBone; ++i) {
         const BoneFrame& a = bind[i];
         const BoneFrame& b = live[i];
         const float thick = b.radius > 0 ? clampf(b.radius / a.radius, 0.8f, 1.3f) : 1.0f;
@@ -427,6 +507,11 @@ void computeSkin(const Hand& hand, Mat34 (&skin)[kBones]) {
             for (float& v : skin[i].m[0]) v = -v;
         }
     }
+    const Vec3 longer = normalizeOr(hand.elbow - hand.wrist, {}) * (forearmLength(hand) - kElbow * kMm);
+    skin[kElbowBone] = skin[kArmBone];
+    skin[kElbowBone].m[0][3] += longer.x;
+    skin[kElbowBone].m[1][3] += longer.y;
+    skin[kElbowBone].m[2][3] += longer.z;
 }
 
 }  // namespace vra
