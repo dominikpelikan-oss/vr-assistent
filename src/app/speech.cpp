@@ -20,13 +20,13 @@ std::vector<ComPtr<ISpObjectToken>> tokens(const wchar_t* category, const wchar_
     return out;
 }
 
-ComPtr<ISpObjectToken> forLanguage(const wchar_t* category, LANGID language) {
+ComPtr<ISpObjectToken> forLanguage(const wchar_t* category, LANGID language, size_t number = 0) {
     // Deutsch gibt es auch für Österreich und die Schweiz.
     for (const int country : {static_cast<int>(language), language == kGerman ? 0xC07 : 0, language == kGerman ? 0x807 : 0}) {
         wchar_t wanted[32];
         std::swprintf(wanted, std::size(wanted), L"Language=%X", country);
         if (country == 0) continue;
-        if (auto found = tokens(category, wanted); !found.empty()) return found.front();
+        if (auto found = tokens(category, wanted); found.size() > number) return found[number];
     }
     return nullptr;
 }
@@ -201,8 +201,10 @@ std::vector<SpeechEvent> SpeechEngine::poll() {
     return out;
 }
 
-bool SpeechVoice::open(LANGID language) {
-    const ComPtr<ISpObjectToken> token = forLanguage(SPCAT_VOICES, language);
+bool SpeechVoice::open(LANGID language, int other) {
+    // Die neueren Stimmen von Windows stehen in einer eigenen Liste.
+    constexpr const wchar_t* kNewer = L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices";
+    const ComPtr<ISpObjectToken> token = other ? forLanguage(kNewer, language, static_cast<size_t>(other - 1)) : forLanguage(SPCAT_VOICES, language);
     if (!token || FAILED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&m_voice))) || FAILED(m_voice->SetVoice(token.Get()))) {
         m_voice.Reset();
     }

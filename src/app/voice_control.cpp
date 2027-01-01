@@ -11,7 +11,6 @@ namespace {
 
 constexpr ULONGLONG kTail = 700;         // so lange hört es nach dem Loslassen noch zu, ms
 constexpr ULONGLONG kLongestTail = 2500; // höchstens, wenn noch gesprochen wird
-constexpr float kSure = 0.35f;           // darunter wird nachgefragt statt gehandelt
 
 bool samePhrases(const std::vector<VoicePhrase>& a, const std::vector<VoicePhrase>& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const VoicePhrase& p, const VoicePhrase& q) {
@@ -182,12 +181,9 @@ void VoiceControl::run() {
                 active = wanted;
                 if (reload) {
                     report([](VoiceStatus& s) { s.state = VoiceStatus::State::Starting; });
-                    std::vector<std::string> phrases, numbers;
+                    std::vector<std::string> phrases;
                     for (const VoicePhrase& p : active.phrases) phrases.push_back(p.text);
-                    for (int n = 1; n <= kVoiceLargest; ++n) {
-                        for (std::string& word : numberWords(n)) numbers.push_back(std::move(word));
-                    }
-                    const auto problem = worker.engine.open(phrases, numbers, active.config.microphone);
+                    const auto problem = worker.engine.open(phrases, voiceNumbers(), active.config.microphone);
                     const bool german = worker.voice.open();
                     auto microphones = microphoneNames();
                     loaded = true;  // auch nach einem Fehler: erst bei neuen Einstellungen wieder versuchen
@@ -231,7 +227,8 @@ void VoiceControl::run() {
                     case SpeechEvent::Kind::Heard:
                     case SpeechEvent::Kind::Unclear: {
                         noise = false;
-                        const auto command = event.confidence >= kSure ? findVoiceCommand(active.phrases, event.text) : std::nullopt;
+                        auto command = findVoiceCommand(active.phrases, event.text);
+                        if (command && !voiceTrusted(*command, event.confidence)) command.reset();
                         logLine("Gehört: \"%s\" (%.2f)%s", event.text.c_str(), event.confidence, command ? "" : ", nicht ausgeführt");
                         if (!command) break;
                         answered = true;

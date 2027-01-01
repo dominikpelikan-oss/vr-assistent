@@ -1,9 +1,11 @@
 # Liest alle deutschen Sprachbefehle vor und prüft, ob die Spracherkennung von Windows sie versteht.
-# Das deutsche Sprachpaket zu laden dauert auf dem Testrechner sehr lange, deshalb nur bei Änderungen daran.
+# Das deutsche Sprachpaket zu laden dauert auf dem Testrechner etwa 15 Minuten. Deshalb läuft das nur von Hand
+# oder wenn diese Datei geändert wird.
 name: Sprachbefehle
 on:
   push:
-    paths: [.github/workflows/sprachbefehle.yml, src/core/voice.cpp, src/app/speech.cpp, tests/voice_check.cpp]
+    paths: [.github/workflows/sprachbefehle.yml]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

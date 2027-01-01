@@ -54,7 +54,8 @@ private:
 
 class SpeechVoice {
 public:
-    bool open(LANGID language = kGerman);  // false: Windows hat keine Stimme in dieser Sprache
+    // false: Windows hat keine Stimme in dieser Sprache. other: für Tests, 1, 2, ... wählt eine der neueren.
+    bool open(LANGID language = kGerman, int other = 0);
     void say(const std::string& text, int volume);  // kehrt sofort zurück
     void hush();
     HRESULT saveTo(const std::string& text, const wchar_t* file);  // für Tests, danach spricht sie nicht mehr laut

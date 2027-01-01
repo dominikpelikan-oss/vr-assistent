@@ -261,6 +261,15 @@ static void testVoice() {
         for (const std::string& word : numberWords(n)) CHECK(find(word + " Liter")->value == n);
         CHECK(find(std::to_string(n) + " Liter tanken")->value == n);
     }
+    for (const std::string& text : voiceNumbers()) {
+        const auto c = find("Tanke " + text + " Liter");
+        std::string together = text;
+        std::erase(together, ' ');
+        CHECK(c && find(together + " Liter")->value == c->value);
+    }
+    CHECK(find("vier und neunzig Liter")->value == 94 && find("hundert fünf und vierzig Liter mehr")->value == 145 && find("ein hundert Liter")->value == 100);
+    CHECK(find("Limiter")->signal == find("Pit Limiter")->signal);
+    CHECK(voiceTrusted(*find("alle Reifen"), 0.4f) && !voiceTrusted(*find("alle Reifen"), 0.3f) && !voiceTrusted(*find("zehn Liter"), 0.4f) && voiceTrusted(*find("zehn Liter"), 0.5f));
     CHECK(numberWords(17)[0] == "siebzehn" && numberWords(66)[0] == "sechsundsechzig" && numberWords(101)[0] == "hunderteins" && numberWords(71)[0] == "einundsiebzig");
     CHECK(numberWords(0).empty() && numberWords(201).empty() && !find("201 Liter") && !find("Liter") && !find("") && !find("viele Liter"));
     CHECK(find("Alle Reifen")->value == 15 && find("KEINE REIFEN")->value == 0 && find("Hände aus")->value == 0 && find("HÄNDE AN")->value == 1);

@@ -39,8 +39,14 @@ constexpr int kVoiceLargest = 200;  // größte Zahl, die erkannt wird
 std::vector<VoicePhrase> voicePhrases(const PadConfig& pad);
 // Übliche Sprechweisen einer Zahl von 1 bis kVoiceLargest, etwa "hundertzwanzig" und "einhundertzwanzig".
 std::vector<std::string> numberWords(int number);
+// Alles, was für "#" gesagt werden kann. Lange Zahlen stehen auch getrennt darin ("vier und neunzig"),
+// so kennt die Erkennung jedes Wort.
+std::vector<std::string> voiceNumbers();
 // Was wurde gesagt? Groß- und Kleinschreibung ist gleichgültig.
 std::optional<VoiceCommand> findVoiceCommand(std::span<const VoicePhrase> phrases, std::string_view heard);
+
+// Ist die Erkennung sicher genug (0 bis 1), um den Befehl auszuführen? Zahlen klingen einander ähnlicher.
+bool voiceTrusted(const VoiceCommand& command, float confidence);
 
 // Nachrichten an iRacing. Leer, wenn der Befehl dort nichts bewirkt.
 std::vector<SimMessage> voiceMessages(const VoiceCommand& command, const DashState& dash);

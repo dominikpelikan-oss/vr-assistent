@@ -2,8 +2,12 @@ name: Windows-Build
 
 on:
   push:
-  pull_request:
   workflow_dispatch:
+
+# Ein neuer Stand ersetzt den laufenden Test des alten.
+concurrency:
+  group: bau-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

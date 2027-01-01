@@ -51,7 +51,7 @@ std::vector<SpeechEvent> SpeechEngine::poll() {
     if (g_step == 12) return {{SpeechEvent::Kind::Heard, g_sentence, g_confidence}};
     return {};
 }
-bool SpeechVoice::open(LANGID) { return true; }
+bool SpeechVoice::open(LANGID, int) { return true; }
 void SpeechVoice::say(const std::string& text, int) { note("vorgelesen: ", text); }
 void SpeechVoice::hush() {}
 

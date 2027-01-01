@@ -336,6 +336,7 @@ if wanted("kalibrieren"):
     panel = max((pixel_share(shot, lambda r, g, b: abs(r - 70) < 14 and abs(g - 150) < 14 and b > 235) for shot in shots), default=0)
     check(panel > 0.0005, f"Anleitung ist in der Brille zu sehen ({panel:.2%} des Bildes)")
     report = read(app_data / "testfahrt.txt")
+    (out / "kalibrieren_fahrt.txt").write_text(report, encoding="utf-8")
     check("Laufzeit: Pimax OpenXR (Test)" in report and "SolarAltitude | Typ 4" in report and "neu zentriert" in report and "UserName" not in report,
           "Protokoll der Fahrt ist vollständig und ohne Namen")
     check("VERSTOSS" not in read(out / "kalibrieren_laufzeit.log"), "keine Regelverstöße gegen OpenXR")
@@ -351,8 +352,9 @@ if wanted("verdecken"):
     shots = {}
     for name, (extra, car, env) in runs.items():
         configure(here + extra)
-        # Abgelegte Hände brauchen einen Moment, bis sie ganz ruhig liegen.
-        lose, last = ({"SIM_LOSE": "15"}, 70) if car == "bmwm4gt3" else ({}, 40)
+        # Die ersten 30 Bilder wird geladen, erst danach sind die Hände sicher gemessen. Abgelegt brauchen
+        # sie einen Moment, bis sie ganz ruhig liegen.
+        lose, last = ({"SIM_LOSE": "40"}, 95) if car == "bmwm4gt3" else ({}, 40)
         code, text, frames, hands, bad = simulate("verdecken_" + name, frames=last + 2, shots=str(last), LEAP_STILL="1", SIM_LOADING_MS="3000", SIM_CAR=car, SIM_DEPTH="1",
                                                   MOCK_STILL="1", **lose, **env)
         shots[name] = out / f"verdecken_{name}_{last}.bmp"
@@ -426,18 +428,18 @@ if wanted("werte"):
 
 if wanted("greifen"):
     print("Ungesehene Hand greift zur Buttonbox")
-    # Die Attrappe hält die 5 in den Bildern 40 bis 59 gedrückt, da sieht der Sensor schon lange nichts mehr.
+    # Die Attrappe hält die 5 in den Bildern 80 bis 99 gedrückt, da sieht der Sensor schon lange nichts mehr.
     moved = {}
     for name, extra in (("greifen", ""), ("greifen_aus", "pad_reach = 0\n")):
         configure(config + "pad_enabled = 1\n" + extra)
-        code, text, frames, hands, bad = simulate(name, frames=62, shots="39,58", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", SIM_LOSE="12", SIM_KEY="101",
+        code, text, frames, hands, bad = simulate(name, frames=102, shots="79,98", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", SIM_LOSE="40", SIM_KEY="101",
                                                   MOCK_STILL="1")
         check(code == 0 and bad == 0, f"{name}: keine Fehler")
-        moved[name] = [difference(out / f"{name}_39.bmp", out / f"{name}_58.bmp", side) for side in (0, 1)]
+        moved[name] = [difference(out / f"{name}_79.bmp", out / f"{name}_98.bmp", side) for side in (0, 1)]
     left, right = moved["greifen"]
     check(right > 0.01 > 10 * left, f"rechte Hand geht zur Taste, linke bleibt am Lenkrad (links {left:.3%}, rechts {right:.3%} verändert)")
     check(moved["greifen_aus"][1] < 0.3 * right, f"lässt sich abschalten (rechts {moved['greifen_aus'][1]:.3%} verändert)")
-    yellow = pixel_share(out / "greifen_39.bmp", lambda r, g, b: r > 90 and 0.6 * r < g < r and b < 0.45 * g)
+    yellow = pixel_share(out / "greifen_79.bmp", lambda r, g, b: r > 90 and 0.6 * r < g < r and b < 0.45 * g)
     check(yellow > 0.0005, f"Handschuhe tragen die Farbe des Rennanzugs ({yellow:.2%} des Bildes gelb)")
 
 if wanted("kerb"):
@@ -445,10 +447,10 @@ if wanted("kerb"):
     moved = {}
     for name, extra in (("kerb", ""), ("kerb_aus", "hands_shake = 0\n")):
         configure(config + extra)
-        code, text, frames, hands, bad = simulate(name, frames=54, shots="48,49,50", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", SIM_LOSE="12", SIM_KERB="1",
+        code, text, frames, hands, bad = simulate(name, frames=84, shots="78,79,80", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", SIM_LOSE="40", SIM_KERB="1",
                                                   MOCK_STILL="1")
         check(code == 0 and bad == 0, f"{name}: keine Fehler")
-        moved[name] = max(difference(out / f"{name}_48.bmp", out / f"{name}_{n}.bmp", side) for side in (0, 1) for n in (49, 50))
+        moved[name] = max(difference(out / f"{name}_78.bmp", out / f"{name}_{n}.bmp", side) for side in (0, 1) for n in (79, 80))
     spent = [float(v) for v in re.findall(r"256 Pixel (\d+\.\d+) ms", read(app_data / "testfahrt.txt"))]
     check(max(spent, default=0) > 0, f"Zeichenzeit der Grafikkarte wird gemessen ({max(spent, default=0):.1f} ms)")
     check(moved["kerb"] > 0.0005, f"Hände zittern ({moved['kerb']:.3%} verändert)")

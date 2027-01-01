@@ -483,12 +483,14 @@ XrResult XRAPI_CALL mockReleaseSwapchainImage(XrSwapchain handle, const XrSwapch
 }
 XrResult XRAPI_CALL mockWaitFrame(XrSession, const XrFrameWaitInfo*, XrFrameState* state) {
     const XrTime now = clockNow();
-    if (!g_recenterFile.empty() && !g_recentered && GetFileAttributesA(g_recenterFile.c_str()) != INVALID_FILE_ATTRIBUTES) {
+    if (g_nextDisplay > now + kFrame * 2) Sleep(static_cast<DWORD>((g_nextDisplay - now - kFrame * 2) / 1'000'000 + 1));
+    const XrTime last = g_nextDisplay;
+    g_nextDisplay = std::max(g_nextDisplay + kFrame, clockNow() + kFrame);
+    // Nicht nach einer Pause: Nach ihr könnte auch ein echter Kopf woanders sein.
+    if (!g_recenterFile.empty() && !g_recentered && g_nextDisplay - last < 2 * kFrame && GetFileAttributesA(g_recenterFile.c_str()) != INVALID_FILE_ATTRIBUTES) {
         const std::lock_guard lock(g_mutex);
         g_recentered = true;
     }
-    if (g_nextDisplay > now + kFrame * 2) Sleep(static_cast<DWORD>((g_nextDisplay - now - kFrame * 2) / 1'000'000 + 1));
-    g_nextDisplay = std::max(g_nextDisplay + kFrame, clockNow() + kFrame);
     ++g_waited;
     state->predictedDisplayTime = g_nextDisplay;
     state->predictedDisplayPeriod = kFrame;

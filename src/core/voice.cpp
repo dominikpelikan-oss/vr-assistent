@@ -50,6 +50,22 @@ int numberOf(const std::string& word) {  // 0: keine Zahl
     return 0;
 }
 
+// Fügt getrennt gehörte Zahlen zusammen: "vier und neunzig" wird zu "vierundneunzig".
+std::vector<std::string> joinNumbers(const std::vector<std::string>& in) {
+    std::vector<std::string> out;
+    for (size_t i = 0; i < in.size(); ++i) {
+        std::string best = in[i], text = in[i];
+        size_t end = i;
+        for (size_t j = i + 1; j < in.size() && j < i + 5; ++j) {
+            text += in[j];
+            if (numberOf(in[i]) && numberOf(text)) best = text, end = j;
+        }
+        out.push_back(best);
+        i = end;
+    }
+    return out;
+}
+
 // Beschriftung einer Taste, so wie man sie ausspricht.
 std::string spoken(const std::string& label) {
     std::string text;
@@ -134,6 +150,28 @@ std::vector<std::string> numberWords(int n) {
     return {below100(hundreds) + "hundert" + tail};
 }
 
+std::vector<std::string> voiceNumbers() {
+    std::vector<std::string> out;
+    for (int n = 1; n <= kVoiceLargest; ++n) {
+        for (const std::string& word : numberWords(n)) {
+            out.push_back(word);
+            // Nach "hundert" und um "und" herum trennen. "hundert" selbst enthält kein "und" als Wort.
+            std::string apart = word;
+            const size_t hundred = apart.find("hundert");
+            const size_t rest = hundred == std::string::npos ? 0 : hundred + 7;
+            if (const size_t at = apart.find("und", rest); at != std::string::npos) apart.replace(at, 3, " und ");
+            if (rest && rest < word.size()) apart.insert(rest, " ");
+            if (apart != word) out.push_back(apart);
+        }
+    }
+    return out;
+}
+
+bool voiceTrusted(const VoiceCommand& c, float confidence) {
+    const bool number = c.action == VoiceAction::Fuel || c.action == VoiceAction::FuelMore || c.action == VoiceAction::FuelLess;
+    return confidence >= (number ? 0.45f : 0.35f);
+}
+
 std::vector<VoicePhrase> voicePhrases(const PadConfig& pad) {
     using enum VoiceAction;
     std::vector<VoicePhrase> out;
@@ -178,14 +216,20 @@ std::vector<VoicePhrase> voicePhrases(const PadConfig& pad) {
         if (b.label.empty() || (b.command && !macro) || (!b.command && !b.signal)) continue;
         if (b.signal == 'S' || b.signal == 'I' || b.label == "Starter" || b.label == "Zündung" || b.label == "Sprechen") continue;
         const std::string text = spoken(b.label);
-        const bool known = text.empty() || std::any_of(out.begin(), out.end(), [&](const VoicePhrase& p) { return p.text == text; });
-        if (!known) out.push_back({text, {Press, 0, b.command ? 0 : b.signal, b.command, b.label}});
+        const auto offer = [&](const std::string& said) {
+            const bool known = said.empty() || std::any_of(out.begin(), out.end(), [&](const VoicePhrase& p) { return p.text == said; });
+            if (!known) out.push_back({said, {Press, 0, b.command ? 0 : b.signal, b.command, b.label}});
+        };
+        offer(text);
+        if (text == "pit limiter") {  // Englisch versteht die deutsche Erkennung schlecht
+            for (const char* other : {"limiter", "boxenlimiter", "boxentempo"}) offer(other);
+        }
     }
     return out;
 }
 
 std::optional<VoiceCommand> findVoiceCommand(std::span<const VoicePhrase> phrases, std::string_view heard) {
-    const std::vector<std::string> said = words(heard);
+    const std::vector<std::string> said = joinNumbers(words(heard));
     for (const VoicePhrase& phrase : phrases) {
         const std::vector<std::string> wanted = words(phrase.text);
         if (wanted.size() != said.size()) continue;
