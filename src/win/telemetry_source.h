@@ -15,6 +15,7 @@ public:
     void refresh();   // gelegentlich, abseits des Bildtakts: verbinden und Auto bestimmen
     CarState read();  // in jedem Bild
     PitState readPit();
+    DashState readDash();
     std::string describe();  // siehe describeTelemetry
 
 private:

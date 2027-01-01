@@ -4,11 +4,13 @@
 #include <optional>
 #include <vector>
 
+#include "core/resolution.h"
 #include "core/calibration.h"
 #include "core/driver_hand.h"
 #include "core/hand_mesh.h"
 #include "core/holo_window.h"
 #include "core/light.h"
+#include "win/gpu_timer.h"
 #include "win/hand_renderer.h"
 #include "win/leap_source.h"
 #include "win/xr_api.h"
@@ -24,6 +26,9 @@ struct WheelInput {
     XrSpace space = XR_NULL_HANDLE;  // Bezugsraum, in dem das Spiel sein Bild abgibt
     SceneLight light;  // im Bezugssystem des Spiels
     const GameDepth* depth = nullptr;  // Tiefenbild des Spiels, falls nutzbar
+    Vec3 shake;                        // Erschütterung im Bezugssystem des Spiels, Meter
+    int suitColor = -1;                // Farbe des Rennanzugs, 0xRRGGBB
+    std::optional<KeyPress> press;     // Taste der Buttonbox, die eine ungesehene Hand drücken soll, in space()
 };
 
 class HandOverlay {
@@ -59,6 +64,8 @@ public:
     const Pose& head() const { return m_head; }  // im Spiel, zuletzt bekannt
 
     bool failed() const { return m_failed; }
+    int resolution() const { return m_resolution; }  // zuletzt gezeichnet
+    float gpuMs() const { return m_gpuMs; }          // letzte Messung, 0: noch keine
     int visibleHands() const { return m_visibleHands; }  // nur die, die der Sensor gerade sieht
 
 private:
@@ -79,6 +86,8 @@ private:
     bool submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window, Swapchain (&images)[2],
                 const Vec3 (&eyes)[2], const HandConfig& style, float alpha, const WheelView* wheel, const WheelInput& input, const SceneLight& light,
                 std::vector<XrCompositionLayerQuad>& layers);
+    // Welche Hand die Taste drückt (0 links, 1 rechts), -1: keine, weil der Sensor die drückende sieht.
+    int pressingSide(const KeyPress& press, const WheelHold& hold, const Pose& toGame) const;
     bool locate(XrTime displayTime, float predictionMs, Vec3 (&eyes)[2], Pose& headAtSample);
     void watchHead(const Pose& head, float dt);
     void takeSample(const HandFrame& frame, const Pose& head, float dt);
@@ -91,6 +100,12 @@ private:
     HandRenderer m_renderer;
     Slot m_slots[2];  // links, rechts
     ShiftWatch m_shifts;
+    int m_pressKey = -1, m_pressSide = -1;
+    GpuTimer m_timer;
+    ResolutionGovernor m_governor;
+    int m_frames = 0, m_timedFrame = 0, m_resolution = 0;
+    float m_gpuMs = 0, m_frameTime = 1 / 90.0f;
+    ID3D11Device* m_device = nullptr;
     bool m_sensorReady = false;  // Der Sensor lief in dieser Sitzung schon.
     Swapchain m_outline[2];  // Umriss des Lenkrads beim Ausrichten
     std::string m_loggedCar;

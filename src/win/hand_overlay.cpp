@@ -6,6 +6,7 @@ namespace vra {
 
 bool HandOverlay::init(const XrApi& api, XrInstance instance, XrSession session, XrViewConfigurationType viewType,
                        ID3D11Device* device, const HandMesh& mesh) {
+    m_device = device;
     m_api = &api;
     m_instance = instance;
     m_session = session;
@@ -152,6 +153,15 @@ std::optional<Vec3> HandOverlay::pointingFinger(Vec3 expected) const {
     return best;
 }
 
+int HandOverlay::pressingSide(const KeyPress& press, const WheelHold& hold, const Pose& toGame) const {
+    for (const Slot& slot : m_slots) {
+        if (slot.seen && length(slot.hand.live().joints[1][kFingerJoints - 1] - press.tip) < 0.12f) return -1;
+    }
+    if (m_slots[0].seen != m_slots[1].seen) return m_slots[0].seen ? 1 : 0;
+    if (m_slots[0].seen) return -1;
+    return transform(toGame, press.tip).x > transform(toGame, hold.wheel.p).x ? 1 : 0;
+}
+
 bool HandOverlay::submit(ID3D11DeviceContext* context, std::span<const Hand> hands, const HoloWindow& window,
                          Swapchain (&images)[2], const Vec3 (&eyes)[2], const HandConfig& style, float alpha,
                          const WheelView* wheel, const WheelInput& input, const SceneLight& light, std::vector<XrCompositionLayerQuad>& layers) {
@@ -227,12 +237,42 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
     const Pose sensor = game * m_correction * toGame * mounted;
     std::optional<Hand> measured[2];
     for (int i = 0; i < frame.count && config.hands.enabled; ++i) measured[frame.hands[i].left ? 0 : 1] = transformHand(sensor, frame.hands[i]);
+    for (int side = 0; side < 2; ++side) m_slots[side].seen = measured[side].has_value();
+    // Eine einmal begonnene Bewegung zur Taste bleibt bei ihrer Hand, bis der Sensor sie sieht.
+    const bool pressing = input.press && hold;
+    if (!pressing || input.press->key != m_pressKey) {
+        const int side = pressing ? pressingSide(*input.press, *hold, toGame) : -1;
+        const bool same = pressing && m_pressSide >= 0 && side >= 0 && !m_slots[m_pressSide].seen;
+        if (!same) m_pressSide = side;
+        m_pressKey = pressing ? input.press->key : -1;
+    } else if (m_pressSide >= 0 && m_slots[m_pressSide].seen) {
+        m_pressSide = -1;
+    }
     bool shown[2];
     for (int side = 0; side < 2; ++side) {
         Slot& slot = m_slots[side];
-        slot.seen = measured[side].has_value();
-        shown[side] = slot.hand.update(side == 0, slot.seen ? &*measured[side] : nullptr, hold ? &*hold : nullptr, options, dt);
+        shown[side] = slot.hand.update(side == 0, slot.seen ? &*measured[side] : nullptr, hold ? &*hold : nullptr, options, dt,
+                                        side == m_pressSide ? &*input.press : nullptr);
     }
+
+    HandConfig style = config.hands;
+    if (style.suitColor && input.suitColor >= 0) {
+        for (int i = 0; i < 3; ++i) style.color[i] = static_cast<float>(input.suitColor >> (16 - 8 * i) & 255) / 255;
+    }
+    // Die Hände sollen höchstens etwa ein Zwölftel der Zeit je Bild kosten.
+    if (const std::optional<float> spent = m_timer.poll(context)) {
+        m_gpuMs = *spent;
+        const int frames = std::exchange(m_timedFrame, m_frames);
+        const float seconds = m_frameTime * static_cast<float>(m_frames - frames);
+        if (style.autoResolution && m_governor.add(*spent, m_frameTime * 1000 / 12, seconds)) {
+            logLine("Hände: Auflösung %d, zuletzt %.2f ms je Bild", m_governor.size(), *spent);
+        }
+    }
+    if (style.autoResolution) style.resolution = m_governor.size();
+    m_resolution = style.resolution;
+    if (dt > 0) m_frameTime += (dt - m_frameTime) * 0.02f;
+    const bool timed = ++m_frames % 8 == 0 && (shown[0] || shown[1]);
+    if (timed) m_timer.begin(m_device, context);
 
     const size_t before = layers.size();
     bool ok = true;
@@ -246,7 +286,7 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
         WheelView visible = *wheel;
         visible.opacity = 0.6f;
         visible.color[1] = 0.8f;  // grün, das kommt im Cockpit sonst kaum vor
-        ok = submit(context, {}, window, m_outline, eyes, config.hands, 1, &visible, input, light, layers);
+        ok = submit(context, {}, window, m_outline, eyes, style, 1, &visible, input, light, layers);
     }
     for (int side = 0; side < 2 && ok; ++side) {
         Slot& slot = m_slots[side];
@@ -256,10 +296,11 @@ void HandOverlay::render(ID3D11DeviceContext* context, XrTime displayTime, LeapS
             if (!shown[side]) slot.hand.reset();
             continue;
         }
-        const Hand& hand = slot.hand.shown();
+        const Hand hand = transformHand({{}, rotate(game.q, input.shake) * config.hands.shake}, slot.hand.shown());
         slot.window.update(hand, eyes);
-        ok = submit(context, {&hand, 1}, slot.window, slot.images, eyes, config.hands, slot.alpha, wheel, input, light, layers);
+        ok = submit(context, {&hand, 1}, slot.window, slot.images, eyes, style, slot.alpha, wheel, input, light, layers);
     }
+    if (timed) m_timer.end(context);
     if (!ok) {
         logLine("Hände: Darstellung abgebrochen, bleibt für diese Sitzung aus");
         m_failed = true;

@@ -37,6 +37,11 @@ std::string TelemetrySource::describe() {
     return describeTelemetry(memory);
 }
 
+DashState TelemetrySource::readDash() {
+    const std::lock_guard lock(m_mutex);
+    return readDashState(m_memory, m_layout);
+}
+
 PitState TelemetrySource::readPit() {
     const std::lock_guard lock(m_mutex);
     return readPitState(m_memory, m_layout);

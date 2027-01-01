@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(VrAssistent VERSION 0.8.0 LANGUAGES C CXX)
+project(VrAssistent VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +22,7 @@ set(VRA_TEST_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/tests>")
 # --- Plattformunabhängiger Kern ---------------------------------------------------------------
 add_library(core STATIC
     src/core/calibration.cpp
-    src/core/wheel_finder.cpp
+    src/core/wheel_finder.cpp src/core/road_shake.cpp src/core/resolution.cpp
     src/core/config.cpp
     src/core/driver_hand.cpp
     src/core/grip.cpp
@@ -79,6 +79,7 @@ add_library(vrwin STATIC
     src/win/common.cpp
     src/win/hand_overlay.cpp
     src/win/game_depth.cpp
+    src/win/gpu_timer.cpp
     src/win/hand_renderer.cpp
     src/win/hint_image.cpp
     src/win/leap_source.cpp

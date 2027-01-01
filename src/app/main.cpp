@@ -870,19 +870,30 @@ void App::drawHandsTab() {
     ImGui::SameLine();
     c |= ImGui::RadioButton("Flach (falls Hände doppelt erscheinen)", &mode, 1);
     h.mode = static_cast<HandMode>(mode);
-    c |= ImGui::ColorEdit3("Akzentfarbe", h.color);
+    c |= ImGui::Checkbox("Farbe vom Rennanzug übernehmen", &h.suitColor);
+    ImGui::SetItemTooltip("Nimmt im Rennen die auffälligste Farbe deines Anzugs in iRacing. Nennt iRacing keine, gilt die Akzentfarbe.");
+    if (ImGui::ColorEdit3("Akzentfarbe", h.color)) {
+        h.suitColor = false;  // wer selbst eine aussucht, will sie auch sehen
+        c = true;
+    }
     c |= ImGui::Checkbox("Licht wie im Spiel (Sonnenstand, Wolken, Regen)", &h.gameLight);
     c |= ImGui::Checkbox("Vom Cockpit verdecken lassen (Tiefenbild von iRacing)", &h.gameDepth);
     ImGui::SetItemTooltip("Fehlt es, verdeckt nur das nachgebaute Lenkrad die Hände. Abschalten, falls Teile der Hände fehlen.");
+    float shake = h.shake * 100;
+    c |= ImGui::SliderFloat("Erschütterungen", &shake, 0, 200, "%.0f %%");
+    h.shake = shake / 100;
+    ImGui::SetItemTooltip("Hände zittern auf Kerbs und federn Bodenwellen nach. 0 schaltet es ab.");
     c |= ImGui::SliderFloat("Helligkeit", &h.brightness, 0.05f, 2.0f, "%.2f");
     c |= ImGui::SliderFloat("Deckkraft", &h.opacity, 0.1f, 1.0f, "%.2f");
     c |= ImGui::SliderFloat("Vorhersage", &h.predictionMs, 0.0f, 50.0f, "%.0f ms");
     ImGui::SetItemTooltip("Gleicht die Verzögerung bei schnellen Bewegungen aus. Zu hohe Werte zittern.");
-    const int sizes[] = {512, 768, 1024, 1536};
-    if (ImGui::BeginCombo("Auflösung", std::to_string(h.resolution).c_str())) {
+    const int sizes[] = {512, 768, 1024, 1280, 1536};
+    if (ImGui::BeginCombo("Auflösung", h.autoResolution ? "automatisch" : std::to_string(h.resolution).c_str())) {
+        if (ImGui::Selectable("automatisch", h.autoResolution)) h.autoResolution = c = true;
         for (const int size : sizes) {
-            if (ImGui::Selectable(std::to_string(size).c_str(), size == h.resolution)) {
+            if (ImGui::Selectable(std::to_string(size).c_str(), !h.autoResolution && size == h.resolution)) {
                 h.resolution = size;
+                h.autoResolution = false;
                 c = true;
             }
         }
@@ -1146,7 +1157,7 @@ void App::drawPadFunction() {
                 return std::any_of(std::begin(pad.buttons), std::end(pad.buttons), [&](const PadButton& b) { return b.label == name; });
             };
             for (int i = 2; taken(); ++i) name = "Neu " + std::to_string(i);
-            place({"", name.c_str(), "", 0, 0, 0});
+            place({"", name.c_str(), "", 0, 0, 0, kPadNoValue});
             m_padNaming = !m_padFull;
         }
         const auto catalog = padCatalog();
@@ -1194,6 +1205,20 @@ void App::drawPadFunction() {
         ImGui::PopStyleVar();
         if (current) ImGui::PopStyleColor();
         ImGui::SetItemTooltip("%s", padColorName(i));
+    }
+
+    if (pad.values && padUsed(pad, m_padSlot)) {
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+        if (ImGui::BeginCombo("Wert", padValueName(button.value))) {
+            for (int value = 0; value < kPadValues; ++value) {
+                if (ImGui::Selectable(padValueName(value), value == button.value)) {
+                    button.value = value;
+                    changed();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Steht im Rennen auf der Taste, wenn das Auto ihn meldet.");
     }
 
     // Was die Funktion bewirkt und ob in iRacing noch etwas zu tun ist.
@@ -1252,6 +1277,8 @@ void App::drawPadShelf() {
 
 void App::drawPadTab() {
     if (ImGui::Checkbox("Nummernpad im Rennen als Buttonbox zeigen", &m_config.pad.enabled)) changed();
+    if (ImGui::Checkbox("Werte aus dem Auto auf den Tasten zeigen (TC, ABS, Bremsbalance ...)", &m_config.pad.values)) changed();
+    if (ImGui::Checkbox("Hand greift zur gedrückten Taste, wenn der Sensor sie nicht sieht", &m_config.pad.reach)) changed();
 
     ImGui::SeparatorText("Funktionen");
     ImGui::TextWrapped("Zum Tauschen eine Funktion mit der Maus auf eine andere Taste ziehen. Sie nimmt ihre Wirkung mit, in iRacing "

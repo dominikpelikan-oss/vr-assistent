@@ -30,9 +30,12 @@ struct HandConfig {
     bool enabled = true;
     HandMode mode = HandMode::Stereo;
     int resolution = 1536;  // Pixel je Hand und Auge
+    bool autoResolution = true;  // stattdessen nach der Leistung der Grafikkarte
     float opacity = 1.0f;
     float brightness = 1.0f;
     float color[3] = {0.05f, 0.45f, 0.95f};  // Akzentfarbe der Handschuhe (sRGB)
+    bool suitColor = true;  // stattdessen die Farbe des Rennanzugs, wenn iRacing eine nennt
+    float shake = 1;        // Erschütterungen der Straße, 0 = aus
     bool keepOnWheel = true;   // verliert der Sensor eine Hand, hält sie das Lenkrad
     bool shiftPaddles = true;  // beim Schalten die Wippe ziehen
     float predictionMs = 10;
@@ -105,6 +108,7 @@ struct PadButton {
     int color = 0;
     int signal = 0;   // Windows-Tastencode, den iRacing bekommt; 0 = keiner
     int command = 0;  // oder ein Befehl an iRacing, siehe pad.h; 0 = keiner
+    int value = 0;    // Wert aus dem Auto, der auf der Taste steht, siehe PadValue in pad.h; 0 = keiner
 };
 
 // Externes Nummernpad als Buttonbox. Reihenfolge der Tasten: 0 bis 9, Komma, Enter, +, -, *, /, Num,
@@ -115,6 +119,8 @@ struct PadConfig {
     bool align = false;  // Ausrichten: Jeder Druck auf eine Taste rückt das Pad unter den Finger
     PadPlacement place;
     float brightness = 1;
+    bool values = true;  // Werte aus dem Auto auf den Tasten zeigen
+    bool reach = true;   // Sieht der Sensor die Hand nicht, greift sie zur gedrückten Taste
     PadButton buttons[kPadSlots];
 };
 

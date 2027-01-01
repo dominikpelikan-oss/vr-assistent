@@ -91,19 +91,27 @@ RECT padKeyRect(int index) {
             pixel(kPadWidth / 2 + k.x + k.width / 2), pixel(kPadHeight / 2 - k.y + k.height / 2)};
 }
 
-PadImage drawPad(const PadConfig& config) {
+PadImage drawPad(const PadConfig& config, const PadTexts& values) {
     PadImage image{static_cast<UINT>(kWidth), static_cast<UINT>(kHeight), {}, {}};
     image.normal.resize(static_cast<size_t>(kWidth) * kHeight);
 
     const auto keys = padKeys();
-    Lettering letters(kWidth, kHeight);
+    Lettering letters(kWidth, kHeight), figures(kWidth, kHeight);
+    RECT screens[kPadKeys] = {};  // Anzeigen für die Werte
     for (int i = 0; i < kPadKeys; ++i) {
         RECT area = padKeyRect(i);
         InflateRect(&area, -static_cast<int>(3.3f * kScale), -static_cast<int>(2.7f * kScale));
         OffsetRect(&area, 0, -static_cast<int>(0.5f * kScale));
         const std::string& label = config.buttons[i].label;
         const std::string name = keys[static_cast<size_t>(i)].name;
-        if (label.empty()) {
+        if (!values[i].empty()) {
+            constexpr int kScreen = static_cast<int>(5.4f * kScale);
+            InflateRect(&area, static_cast<int>(1.3f * kScale), static_cast<int>(0.6f * kScale));
+            screens[i] = {area.left, area.bottom - kScreen, area.right, area.bottom};
+            letters.write(label.empty() ? name : label, {area.left, area.top, area.right, area.bottom - kScreen - static_cast<int>(0.4f * kScale)},
+                          static_cast<int>(4.2f * kScale), DT_VCENTER);
+            figures.write(values[i], screens[i], static_cast<int>(4.6f * kScale), DT_VCENTER);
+        } else if (label.empty()) {
             letters.write(name, area, static_cast<int>(8 * kScale), DT_VCENTER);
         } else {
             // Klein darunter, welche Taste das ist.
@@ -113,6 +121,7 @@ PadImage drawPad(const PadConfig& config) {
         }
     }
     letters.finish();
+    figures.finish();
 
     const auto position = [](int x, int y) {
         return std::pair((static_cast<float>(x) + 0.5f) / kScale - kPadWidth / 2, kPadHeight / 2 - (static_cast<float>(y) + 0.5f) / kScale);
@@ -133,8 +142,13 @@ PadImage drawPad(const PadConfig& config) {
             for (int x = r.left; x < r.right; ++x) {
                 const auto [mx, my] = position(x, y);
                 const Color ground = housing(mx, my, config.align), ink = p.darkText ? Color{20, 20, 22} : Color{244, 246, 248};
+                const RECT& s = screens[i];
+                const auto pixel = [](LONG v) { return static_cast<float>(v) / kScale; };
+                const float screen = s.right > s.left ? inside(box(pixel(x) - pixel(s.left + s.right) / 2, pixel(y) - pixel(s.top + s.bottom) / 2,
+                                                                   pixel(s.right - s.left) / 2, pixel(s.bottom - s.top) / 2, 0.9f)) : 0;
                 for (const bool pressed : {false, true}) {
-                    const Color c = mix(button(key, p, pressed, mx - key.x, my - key.y, ground), ink, letters.coverage(x, y));
+                    Color c = mix(button(key, p, pressed, mx - key.x, my - key.y, ground), ink, letters.coverage(x, y));
+                    c = mix(c, mix({8, 10, 12}, {255, 190, 70}, figures.coverage(x, y)), screen);
                     (pressed ? image.pressed : image.normal)[static_cast<size_t>(y) * kWidth + x] = pack(c * config.brightness, 1);
                 }
             }

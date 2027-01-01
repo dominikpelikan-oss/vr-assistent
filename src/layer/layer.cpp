@@ -16,6 +16,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "core/road_shake.h"
 #include "layer/drive_report.h"
 #include "win/game_depth.h"
 #include "win/hand_overlay.h"
@@ -210,10 +211,10 @@ private:
         const Vec3 view = rotate(head.q, {0, 0, -1}), shift = m_overlay.correction().p;
         const SceneState& s = car.scene;
         note(formatted("%9.1f s | %3.0f Bilder/s, Layer %4.0f us | Auto %s%s %5.1f m/s Lenkung %+6.3f Gang %d | Sonne %+.3f %.3f Kurs %.3f Himmel %d Regen %.2f | "
-                       "Sensor %d Haende %d | Tiefe %d | Kopf %+.3f %+.3f %+.3f Blick %+.2f %+.2f | Verschiebung %+.3f %+.3f %+.3f",
+                       "Sensor %d Haende %d, %d Pixel %.2f ms | Tiefe %d | Kerb %.0f Hz Stoss %.1f | Kopf %+.3f %+.3f %+.3f Blick %+.2f %+.2f | Verschiebung %+.3f %+.3f %+.3f",
                        now, static_cast<float>(m_frames) / seconds, m_ownSeconds * 1e6 / std::max(m_frames, 1), car.car.c_str(), car.driving ? "" : " (aus)", car.speed,
                        car.steering, car.gear, s.sunAltitude, s.sunAzimuth, s.heading, s.skies, s.rain, static_cast<int>(m_leap.state()),
-                       m_overlay.visibleHands(), static_cast<int>(m_depth.state()), head.p.x, head.p.y, head.p.z, std::atan2(view.x, -view.z), view.y, shift.x, shift.y, shift.z));
+                       m_overlay.visibleHands(), m_overlay.resolution(), m_overlay.gpuMs(), static_cast<int>(m_depth.state()), car.rumbleHz, car.accel.y, head.p.x, head.p.y, head.p.z, std::atan2(view.x, -view.z), view.y, shift.x, shift.y, shift.z));
         m_frames = 0;
         m_ownSeconds = 0;
     }
@@ -268,6 +269,8 @@ private:
         wheel.driving = car.driving;
         wheel.steering = config.wheel.steeringReversed ? -car.steering : car.steering;
         wheel.gear = car.gear;
+        wheel.suitColor = car.suitColor;
+        wheel.shake = m_shake.update(car, dt);
         if (config.hands.gameLight) wheel.light = m_sun.update(car, config.wheel.steeringReversed, dt);
         for (uint32_t i = 0; i < info.layerCount && wheel.space == XR_NULL_HANDLE; ++i) {
             if (info.layers[i] && info.layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) wheel.space = info.layers[i]->space;
@@ -286,6 +289,13 @@ private:
             m_depth.update(next(), m_device.Get(), m_context.Get(), info, *space);
             shareDepth(car, place, now);
             wheel.depth = &m_depth;
+        }
+        const int reached = m_reach.update(keys, dt);
+        if (reached >= 0 && config.pad.enabled && config.pad.reach && !config.pad.align) {
+            const Pose pad = game * padPose(config.pad.place);
+            const Vec3 out = rotate(pad.q, {0, 0, 1});
+            wheel.press = KeyPress{reached, transform(game, padKeyPoint(config.pad.place, reached)) + out * kFingerDepth, out, rotate(pad.q, {0, 1, 0}),
+                                   (keys >> reached & 1) != 0};
         }
         m_overlay.render(m_context.Get(), info.displayTime, m_leap, config, m_quads, wheel);
         if (config.pad.align) reportTaps(config.pad.place, game, keys & ~m_padKeys);
@@ -430,13 +440,17 @@ private:
         m_mesh = std::move(mesh);
         m_padImage = padImage;
         int ticks = 0;
-        // Beim Ausrichten und Kalibrieren sollen Änderungen sofort zu sehen sein.
-        const auto aligning = [this] { return m_config->wheel.outline || m_config->pad.align || m_shownHint != Hint::None; };
-        while (!m_wake.wait_for(lock, std::chrono::milliseconds(aligning() ? 50 : 500), [this] { return m_stop; })) {
-            const int wait = aligning() ? 10 : 1;
+        PadTexts texts;
+        // Beim Ausrichten und Kalibrieren sollen Änderungen sofort zu sehen sein, Werte auf den Tasten fast so schnell.
+        const auto interval = [this] {
+            if (m_config->wheel.outline || m_config->pad.align || m_shownHint != Hint::None) return 50;
+            return m_config->pad.enabled && m_config->pad.values ? 100 : 500;
+        };
+        for (int pause = interval(); !m_wake.wait_for(lock, std::chrono::milliseconds(pause), [this] { return m_stop; }); pause = interval()) {
             const std::shared_ptr<const Config> old = m_config;
             lock.unlock();
-            if (++ticks % wait == 0) {
+            if (++ticks >= 500 / pause) {
+                ticks = 0;
                 m_telemetry.refresh();
                 guarded("Protokoll", [&] { writeReport(old->report); });
             }
@@ -447,7 +461,11 @@ private:
                 config = std::make_shared<const Config>(loadConfig());
                 stamp = current;
                 m_leap.setMountType(config->mount.type);
-                if (!samePadImage(config->pad, old->pad)) padImage = std::make_shared<const PadImage>(drawPad(config->pad));
+            }
+            const PadTexts wanted = config->pad.enabled ? padTexts(config->pad, m_telemetry.readDash()) : texts;
+            if (wanted != texts || !samePadImage(config->pad, old->pad)) {
+                texts = wanted;
+                padImage = std::make_shared<const PadImage>(drawPad(config->pad, texts));
             }
             lock.lock();
             m_config = config;
@@ -472,6 +490,8 @@ private:
     LeapSource m_leap;
     TelemetrySource m_telemetry;
     HandOverlay m_overlay;
+    RoadShake m_shake;
+    KeyReach m_reach;
     PadOverlay m_pad, m_hint;
     SunLight m_sun;
     GameDepth m_depth;

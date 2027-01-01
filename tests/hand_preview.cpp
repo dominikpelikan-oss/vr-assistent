@@ -280,6 +280,16 @@ int main(int argc, char** argv) {
         {"Black Box", 0}, {"Zündung", 1}, {"", 0}};
     for (int i = 0; i < kPadKeys; ++i) pad.buttons[i] = {labels[i].first, labels[i].second};
     savePad(pad, 1u << kPadPlus | 1u << 4 | 1u << 9, "buttonbox");
+    DashState dash;
+    dash.traction = 4, dash.abs = 3, dash.brakeBias = 52.5f, dash.limiter = 1;
+    for (PadButton& b : pad.buttons) b.value = padValueOf(b.label);
+    LARGE_INTEGER from, to, perSecond;
+    QueryPerformanceCounter(&from);
+    const PadImage withValues = drawPad(pad, padTexts(pad, dash));
+    QueryPerformanceCounter(&to);
+    QueryPerformanceFrequency(&perSecond);
+    std::printf("Buttonbox zeichnen: %.1f ms\n", static_cast<double>(to.QuadPart - from.QuadPart) * 1000 / static_cast<double>(perSecond.QuadPart));
+    saveImage(withValues, 1u << 4, "buttonbox_werte");
     pad.align = true;
     savePad(pad, 0, "buttonbox_ausrichten");
     std::printf("Bilder geschrieben\n");

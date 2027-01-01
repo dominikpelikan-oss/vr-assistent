@@ -82,7 +82,8 @@ int main(int argc, char** argv) {
     const char* stopFile = std::getenv("SIM_STOP");
     const auto drive = [steer](int gear) {
         return test::telemetry(std::getenv("SIM_CAR"), steer ? test::steeringAt(clockSeconds()) : 0.2f, true, 0x10, 40, gear,  // Tanken ist angewählt
-                               {{"Speed", 0.0f}, {"SolarAltitude", 0.5f}, {"SolarAzimuth", 1.0f}, {"YawNorth", 0.7f}, {"Skies", 1.0f}, {"Precipitation", 0.0f}},
+                               {{"Speed", std::getenv("SIM_KERB") ? 40.0f : 0.0f}, {"TireRF_RumblePitch", std::getenv("SIM_KERB") ? 13.0f : 0.0f},
+                                {"dcTractionControl", static_cast<float>(gear + 2)}, {"dcBrakeBias", 52.5f}, {"SolarAltitude", 0.5f}, {"SolarAzimuth", 1.0f}, {"YawNorth", 0.7f}, {"Skies", 1.0f}, {"Precipitation", 0.0f}},
                                "   SuitDesignStr: 3,111111,ffcc00,ffffff\n");
     };
     void* telemetry = nullptr;

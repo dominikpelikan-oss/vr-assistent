@@ -16,6 +16,8 @@
 #include "core/holo_window.h"
 #include "core/light.h"
 #include "core/pad.h"
+#include "core/resolution.h"
+#include "core/road_shake.h"
 #include "core/telemetry.h"
 #include "core/wheel.h"
 #include "core/wheel_finder.h"
@@ -237,7 +239,7 @@ static void testTelemetry() {
     CHECK(readTelemetryLayout(test::telemetry("dallarap217", 0, true)).car == "dallarap217");
     CHECK(readTelemetryLayout(test::telemetry("porsche992rgt3", 0, true)).car == "porsche992rgt3");
     CHECK(!state.scene.known);
-    const auto sunny = test::telemetry("bmwm4gt3", 0, true, 0, 0, 1, {{"SolarAltitude", 0.5f}, {"YawNorth", 1.5f}, {"Skies", 2}, {"Speed", 33}},
+    const auto sunny = test::telemetry("bmwm4gt3", 0, true, 0, 0, 1, {{"SolarAltitude", 0.5f}, {"YawNorth", 1.5f}, {"Skies", 2.0f}, {"Speed", 33.0f}},
                                        "   SuitDesignStr: 3,ff0000,00ff00,0000ff\n");
     const CarState outside = readCarState(sunny, readTelemetryLayout(sunny));
     CHECK(outside.scene.known && near(outside.scene.sunAltitude, 0.5f) && near(outside.scene.heading, 1.5f) && outside.scene.skies == 2);
@@ -1006,6 +1008,148 @@ static void testWheelFinder() {
     CHECK(Config{}.wheel.indexOf("") == -1 && Config{}.wheel.indexOf("mx5") == -1);
 }
 
+// Werte aus dem Auto, Farbe des Anzugs, Erschütterungen.
+static void testCarFeel() {
+    CHECK(suitColor("3,111111,ffcc00,ffffff") == 0xFFCC00);
+    CHECK(suitColor("12,101010,FFFFFF,202020") == 0xFFFFFF);  // nichts Buntes
+    CHECK(suitColor("") == -1 && suitColor("3,-11111,zzzzzz,12345,1234567") == -1 && suitColor("1,0a0a0a,101010,141414") == -1);
+
+    const auto memory = test::telemetry("dallarap217", 0, true, 0x15, 40.4f, 3,
+                                        {{"dcTractionControl", 4.0f}, {"dcBrakeBias", 52.25f}, {"dcPitSpeedLimiterToggle", 1.0f}, {"FuelLevel", 61.6f},
+                                         {"VertAccel", 12.0f}, {"LatAccel", 3.0f}, {"TireRF_RumblePitch", 25.0f}},
+                                        "   SuitDesignStr: 3,111111,e01010,ffffff\n");
+    const TelemetryLayout layout = readTelemetryLayout(memory);
+    const CarState car = readCarState(memory, layout);
+    CHECK(car.suitColor == 0xE01010 && near(car.accel, {-3, 12, 0}) && near(car.rumbleHz, 25));
+    const DashState dash = readDashState(memory, layout);
+    CHECK(padValueText(kPadTraction, dash) == "4" && padValueText(kPadBrakeBias, dash) == "52.2 %" && padValueText(kPadFuelLevel, dash) == "62 L");
+    CHECK(padValueText(kPadAbs, dash).empty() && padValueText(kPadNoValue, dash).empty() && padValueText(99, dash).empty());  // kein ABS im Auto
+    CHECK(padValueText(kPadLimiter, dash) == "an" && padValueText(kPadPitFuel, dash) == "40 L");
+    CHECK(padValueText(kPadPitTiresLeft, dash) == "an" && padValueText(kPadPitTires, dash) == "aus");
+    CHECK(padValueText(kPadTraction, DashState{}).empty() && padValueText(kPadPitFuel, DashState{}).empty());
+
+    // Alte Einstellungen: Wert nach dem Namen der Funktion, eigene Wahl von Farbe und Auflösung bleibt.
+    const Config old = Config::parse("pad_7_label = TC +\npad_8_label = Meine\nhands_color_r = 0.9\nhands_resolution = 768\n");
+    CHECK(old.pad.buttons[7].value == kPadTraction && old.pad.buttons[8].value == kPadNoValue && !old.hands.suitColor && !old.hands.autoResolution);
+    CHECK(Config::parse("").hands.suitColor && Config::parse("").hands.autoResolution);
+    Config renamed = old;
+    renamed.pad.buttons[7].label = "Schlupf";
+    const Config again = Config::parse(renamed.serialize());
+    CHECK(again.pad.buttons[7].value == kPadTraction && !again.hands.suitColor);
+    const PadTexts texts = padTexts(again.pad, dash);
+    CHECK(texts[7] == "4" && texts[8].empty());
+    renamed.pad.values = false;
+    CHECK(padTexts(renamed.pad, dash)[7].empty());
+    for (const PadFunction& f : padCatalog()) CHECK(f.value >= 0 && f.value < kPadValues && padValueOf(f.label) == f.value);
+
+    // Ruhige Fahrt: nichts zu sehen, auch nicht in langen Kurven. Kerb: deutliches Zittern, aber nie mehr als 4 mm.
+    const auto drive = [](float seconds, auto&& state) {
+        RoadShake shake;
+        float most = 0, least = 1;
+        Vec3 before;
+        for (float t = 0; t < seconds; t += 1 / 90.0f) {
+            const Vec3 at = shake.update(state(t), 1 / 90.0f);
+            if (t > 1) most = std::max(most, length(at)), least = std::min(least, length(at));
+            before = at;
+        }
+        return std::pair(least, most);
+    };
+    const auto at = [](Vec3 accel, float rumble) {
+        CarState state;
+        state.driving = true;
+        state.speed = 50;
+        state.accel = accel;
+        state.rumbleHz = rumble;
+        return state;
+    };
+    CHECK(drive(4, [&](float) { return at({15, 9.8f, 0}, 0); }).second < 0.0001f);
+    CHECK(drive(4, [&](float t) { return at({15 * std::sin(t), 9.8f, 0}, 0); }).second < 0.0022f);
+    const float kerb = drive(3, [&](float) { return at({0, 9.8f, 0}, 60); }).second;
+    CHECK(kerb > 0.0009f && kerb < 0.002f);
+    const float bumps = drive(3, [&](float t) { return at({0, 9.8f + 25 * std::sin(t * 70), 0}, 60); }).second;
+    CHECK(bumps > 0.002f && bumps <= 0.0041f);
+    CHECK(length(RoadShake{}.update(CarState{}, 0.01f)) == 0);
+}
+
+// Auflösung nach Leistung der Grafikkarte.
+static void testResolution() {
+    // cost: Millisekunden bei 1024 Pixeln. Ergebnis: Auflösung am Ende und Zahl der Wechsel.
+    const auto run = [](float cost, float seconds) {
+        ResolutionGovernor governor;
+        int changes = 0;
+        for (float t = 0; t < seconds; t += 0.09f) {
+            const float scale = static_cast<float>(governor.size()) / 1024;
+            changes += governor.add(cost * scale * scale * (1 + 0.1f * std::sin(t * 7)), 0.93f, 0.09f);
+        }
+        return std::pair(governor.size(), changes);
+    };
+    CHECK(run(0.2f, 60).first == 1536);
+    CHECK(run(4, 60).first == 512 && run(4, 60).second <= 3);
+    const auto [size, changes] = run(0.8f, 1800);
+    CHECK(size == 1024 && changes <= 6);  // pendelt nicht
+    ResolutionGovernor governor;
+    CHECK(!governor.add(std::nanf(""), 1, 1) && !governor.add(1, 0, 1) && governor.size() == 1280);
+}
+
+// Ungesehene Hand drückt eine Taste der Buttonbox.
+static void testKeyReach() {
+    KeyReach reach;
+    CHECK(reach.update(1u << 4, 0.01f) == -1);  // war schon vorher unten
+    CHECK(reach.update(0, 0.01f) == -1 && reach.update(1u << 5, 0.01f) == 5);
+    int held = 0;
+    while (reach.update(0, 0.01f) == 5 && held < 200) ++held;
+    CHECK(held >= 30 && held <= 60);  // kurz bleibt sie noch da
+    CHECK(reach.update(1u << 2, 0.01f) == 2 && reach.update(1u << 2 | 1u << 9, 0.01f) == 9);
+
+    for (const bool left : {false, true}) {
+        const WheelPlacement place;
+        const WheelHold hold{&wheelShape(0), wheelPose(place, 0.3f), wheelPose(place, 0), 1};
+        const float side = left ? -1.0f : 1.0f;
+        const Pose pad{axisAngle({1, 0, 0}, -0.7f), {side * 0.32f, -0.38f, -0.42f}};
+        KeyPress press{7, pad.p, rotate(pad.q, {0, 0, 1}), rotate(pad.q, {0, 1, 0}), true};
+        const Hand seen = transformHand(hold.wheel, test::handAtWheel(test::curled(-0.6f, -0.2f), left, 0, {}));
+        DriverHand driver;
+        for (int i = 0; i < 20; ++i) driver.update(left, &seen, &hold, {true, true}, 1 / 90.0f);
+        for (int i = 0; i < 90; ++i) driver.update(left, nullptr, &hold, {true, true}, 1 / 90.0f);
+        const Hand resting = driver.shown();
+        CHECK(driver.parked() && !driver.pressing());
+
+        // Hin in höchstens einer Viertelsekunde, ohne Sprung, und die Spitze liegt genau auf der Taste.
+        const auto tip = [&] { return driver.shown().joints[1][kFingerJoints - 1]; };
+        Vec3 before = tip();
+        float fastest = 0;
+        for (int i = 0; i < 27; ++i) {
+            CHECK(driver.update(left, nullptr, &hold, {true, true}, 1 / 90.0f, &press));
+            fastest = std::max(fastest, length(tip() - before));
+            before = tip();
+        }
+        CHECK(driver.pressing() && near(tip(), press.tip, 0.002f) && fastest < 0.06f);
+        const Hand& hand = driver.shown();
+        CHECK(hand.left == left);
+        for (int f = 0; f < kFingers; ++f) {  // keine Hand im Pad, kein verrenkter Arm
+            for (int j = 1; j < kFingerJoints; ++j) CHECK(dot(hand.joints[f][j] - press.tip, press.out) > -0.002f);
+            if (f) CHECK(near(length(hand.joints[f][2] - hand.joints[f][1]), length(seen.joints[f][2] - seen.joints[f][1]), 0.002f));
+        }
+        CHECK(dot(hand.wrist - press.tip, press.out) > 0.02f && dot(normalizeOr(hand.elbow - hand.wrist, {}), {0, 0, 1}) > 0);
+        CHECK(dot(handFrame(hand).q.w ? rotate(handFrame(hand).q, {0, 1, 0}) : Vec3{}, press.out) > 0.5f);  // Handrücken nach oben
+
+        // Losgelassen hebt sich der Finger, schalten lässt die Hand in Ruhe, und danach geht es zurück an den Griff.
+        press.down = false;
+        driver.pullPaddle();
+        for (int i = 0; i < 20; ++i) driver.update(left, nullptr, &hold, {true, true}, 1 / 90.0f, &press);
+        CHECK(near(dot(tip() - press.tip, press.out), 0.012f, 0.002f));
+        for (int i = 0; i < 90; ++i) driver.update(left, nullptr, &hold, {true, true}, 1 / 90.0f);
+        CHECK(!driver.pressing() && near(driver.shown().palm, resting.palm, 0.001f));
+
+        // Sieht der Sensor die Hand wieder, gilt die Messung.
+        for (int i = 0; i < 10; ++i) driver.update(left, nullptr, &hold, {true, true}, 1 / 90.0f, &press);
+        for (int i = 0; i < 40; ++i) driver.update(left, &seen, &hold, {true, true}, 1 / 90.0f, &press);
+        CHECK(!driver.pressing() && near(driver.shown().palm, driver.live().palm, 0.001f));
+        // Ohne Lenkrad im Spiel gibt es keinen Platz, von dem sie kommen könnte.
+        CHECK(!DriverHand{}.update(left, nullptr, nullptr, {true, true}, 0.01f, &press));
+    }
+}
+
 int main() {
     testMath();
     testConfig();
@@ -1021,6 +1165,9 @@ int main() {
     testDriverHand();
     testWheel();
     testWheelFinder();
+    testCarFeel();
+    testResolution();
+    testKeyReach();
     testGrip();
     testPad();
     testPadFunctions();

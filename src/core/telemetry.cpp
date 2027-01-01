@@ -1,5 +1,6 @@
 #include "core/telemetry.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -24,7 +25,11 @@ constexpr int32_t kTypeBool = 1, kTypeInt = 2, kTypeBits = 3, kTypeFloat = 4, kT
 
 // Wie die Werte in iRacing heißen. Reihenfolge wie Field.
 constexpr const char* kFieldNames[] = {"SteeringWheelAngle", "IsOnTrack", "Gear", "PitSvFlags", "PitSvFuel", "Speed",
-                                       "SolarAltitude", "SolarAzimuth", "YawNorth", "Skies", "Precipitation"};
+                                       "SolarAltitude", "SolarAzimuth", "YawNorth", "Skies", "Precipitation",
+                                       "VertAccel", "LatAccel", "LongAccel",
+                                       "TireLF_RumblePitch", "TireLR_RumblePitch", "TireRF_RumblePitch", "TireRR_RumblePitch",
+                                       "dcTractionControl", "dcTractionControl2", "dcABS", "dcBrakeBias", "dcFuelMixture",
+                                       "dcAntiRollFront", "dcAntiRollRear", "dcPitSpeedLimiterToggle", "EngineWarnings", "FuelLevel"};
 static_assert(std::size(kFieldNames) == static_cast<size_t>(Field::Count));
 
 // Der Speicher gehört dem Spiel: Jede Angabe darin wird vor Gebrauch gegen seine Größe geprüft.
@@ -146,7 +151,9 @@ int64_t newestRecord(std::span<const uint8_t> memory) {
 
 TelemetryLayout readTelemetryLayout(std::span<const uint8_t> memory) {
     TelemetryLayout layout;
-    layout.car = std::string(valueAfter(playerEntry(sessionInfo(memory)), "CarPath:", 0));
+    const std::string_view player = playerEntry(sessionInfo(memory));
+    layout.car = std::string(valueAfter(player, "CarPath:", 0));
+    layout.suitColor = suitColor(valueAfter(player, "SuitDesignStr:", 0));
     forEachVariable(memory, [&layout](const char* name, int32_t type, int32_t offset, int64_t) {
         for (size_t i = 0; i < std::size(kFieldNames); ++i) {
             if (!std::strcmp(name, kFieldNames[i])) layout.fields[i] = {offset, type};
@@ -165,6 +172,12 @@ CarState readCarState(std::span<const uint8_t> memory, const TelemetryLayout& la
     state.steering = record.number(Field::Steering, -30, 30);
     state.gear = record.whole(Field::Gear);
     state.speed = record.number(Field::Speed, 0, 200);
+    // iRacing zählt Seite nach links und vorwärts nach vorne.
+    state.accel = {-record.number(Field::AccelSide, -200, 200), record.number(Field::AccelUp, -200, 200), -record.number(Field::AccelForward, -200, 200)};
+    for (const Field tire : {Field::RumbleLeftFront, Field::RumbleLeftRear, Field::RumbleRightFront, Field::RumbleRightRear}) {
+        state.rumbleHz = std::max(state.rumbleHz, record.number(tire, 0, 1000));
+    }
+    state.suitColor = layout.suitColor;
     double sun = 0;
     if (record.get(Field::SunAltitude, sun)) {
         state.scene.known = true;
@@ -183,6 +196,46 @@ PitState readPitState(std::span<const uint8_t> memory, const TelemetryLayout& la
     state.services = record.whole(Field::PitServices);
     state.fuelLiters = record.number(Field::PitFuel, 0, 1000);
     return state;
+}
+
+DashState readDashState(std::span<const uint8_t> memory, const TelemetryLayout& layout) {
+    const Record record{memory, layout, newestRecord(memory)};
+    const auto value = [&record](Field field) { return record.number(field, -1000, 1000, DashState::kUnknown); };
+    DashState state;
+    state.traction = value(Field::Traction);
+    state.traction2 = value(Field::Traction2);
+    state.abs = value(Field::Abs);
+    state.brakeBias = value(Field::BrakeBias);
+    state.engineMap = value(Field::EngineMap);
+    state.rollFront = value(Field::RollFront);
+    state.rollRear = value(Field::RollRear);
+    state.fuelLiters = value(Field::FuelLevel);
+    state.limiter = value(Field::LimiterSwitch);
+    constexpr int32_t kLimiterOn = 0x10;  // irsdk_pitSpeedLimiter
+    double warnings = 0;
+    if (std::isfinite(state.limiter) && record.get(Field::EngineWarnings, warnings)) state.limiter = record.whole(Field::EngineWarnings) & kLimiterOn ? 1.0f : 0.0f;
+    double services = 0;
+    state.pitKnown = record.get(Field::PitServices, services);
+    state.pit = readPitState(memory, layout);
+    return state;
+}
+
+int suitColor(std::string_view design) {
+    int best = -1, brightest = -1, most = 0, light = 0;
+    while (!design.empty()) {
+        const size_t end = std::min(design.find(','), design.size());
+        const std::string_view part = design.substr(0, end);
+        design.remove_prefix(std::min(end + 1, design.size()));
+        uint32_t value = 0;  // ohne Vorzeichen, damit "-11111" nicht als Farbe gilt
+        if (part.size() != 6) continue;
+        if (const auto [at, error] = std::from_chars(part.data(), part.data() + 6, value, 16); error != std::errc{} || at != part.data() + 6) continue;
+        const int color = static_cast<int>(value), r = color >> 16, g = color >> 8 & 255, b = color & 255;
+        const int high = std::max({r, g, b}), chroma = high - std::min({r, g, b});
+        if (chroma > most) most = chroma, best = color;
+        if (high > light) light = high, brightest = color;
+    }
+    // Ohne bunte Farbe zählt Weiß oder ein helles Grau. Ganz dunkel sind die Handschuhe ohnehin.
+    return most >= 48 ? best : light >= 110 ? brightest : -1;
 }
 
 std::string describeTelemetry(std::span<const uint8_t> memory) {

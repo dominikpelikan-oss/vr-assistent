@@ -7,8 +7,8 @@ Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine H�
 - **Kalibrierung:** Du lenkst nach links und rechts und siehst dich um. Daraus errechnet das Programm, wo dein Lenkrad steht und wie der Sensor sitzt, und stellt beim Fahren laufend nach.
 - **Am Lenkrad:** Die Hände greifen das Lenkrad und ziehen beim Schalten die Wippen, auch wenn der Sensor sie gerade nicht sieht. Wo das Lenkrad im Spiel steht, findet das Programm in jedem Auto selbst.
 - **Im Cockpit:** Lenkrad, Armaturen und alles andere im Auto verdecken die Hände so, wie sie dort liegen.
-- **Licht:** Die Handschuhe folgen Sonnenstand, Wolken und Regen im Spiel, nachts sind sie dunkel.
-- **Buttonbox:** Auf Wunsch erscheint dein externes Nummernpad im Cockpit. Funktionen lassen sich per Maus tauschen, neue kommen aus einer Liste oder von dir.
+- **Handschuhe:** Sie tragen die Farbe deines Rennanzugs, folgen Sonnenstand, Wolken und Regen im Spiel und zittern auf Kerbs.
+- **Buttonbox:** Auf Wunsch erscheint dein externes Nummernpad im Cockpit. Funktionen lassen sich per Maus tauschen, neue kommen aus einer Liste oder von dir. Auf den Tasten stehen Werte aus dem Auto, etwa Traktionskontrolle und Bremsbalance.
 - **Danach:** Nach dem Rennen kommt das Hauptmenü von allein zurück in die Brille. Dafür bleibt das Programm im Infobereich, greift im Rennen aber weder auf Brille noch Sensor zu.
 
 ## Stand der Erprobung
@@ -116,6 +116,14 @@ Ist eine Funktion in iRacing schon mit einer Taste der Tastatur belegt, klicke a
 
 So funktioniert es: Jede Funktion hat eine eigene Taste, die iRacing dafür bekommt. Liegt sie woanders, ersetzt der VR-Assistent im Rennen die gedrückte Taste durch diese. Deshalb muss er laufen (Symbol im Infobereich). Er greift nur ein, wenn iRacing im Vordergrund ist und die Taste ersetzt werden muss. Aus einem Druck wird immer genau ein Druck, und nichts wird aufgezeichnet.
 
+### Werte aus dem Auto
+
+Liegt eine passende Funktion auf einer Taste, steht darunter der aktuelle Wert: Traktionskontrolle, ABS, Bremsbalance, Motorkennfeld, Stabilisatoren, Pit Limiter, Sprit im Tank und was beim nächsten Boxenstopp gemacht wird. Welcher Wert erscheint, lässt sich je Taste unter **Wert** ändern, auch bei eigenen Funktionen. Was ein Auto nicht meldet, bleibt leer, zum Beispiel ABS im P217.
+
+### Hand an der Taste
+
+Sieht der Sensor deine Hand nicht, wenn du eine Taste drückst, greift sie im Spiel trotzdem hin und danach zurück ans Lenkrad. Sieht er sie, gilt wie immer die Messung. Das setzt voraus, dass das Lenkrad im Spiel gefunden oder ausgerichtet ist.
+
 ### Ausrichten
 
 Am besten im stehenden Auto in der Box, denn die Tasten wirken dabei auch in iRacing.
@@ -170,7 +178,10 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 
 ## Handschuhe
 
-Handrücken aus Strickstoff, Innenhand aus Wildleder mit Griffnoppen, Knöchelpolster und Klettlasche aus Leder. Die **Akzentfarbe** unter „Hände“ färbt Streifen, Fingerseiten, Noppen und Einfassung. Reicht die Leistung der Grafikkarte nicht, dort die „Auflösung“ senken.
+Handrücken aus Strickstoff, Innenhand aus Wildleder mit Griffnoppen, Knöchelpolster und Klettlasche aus Leder. Streifen, Fingerseiten, Noppen und Einfassung tragen die auffälligste Farbe deines Rennanzugs in iRacing. Wählst du unter „Hände“ selbst eine **Akzentfarbe**, gilt diese.
+
+- **Erschütterungen:** Auf Kerbs zittern die Hände, Bodenwellen federn sie nach. Die Stärke lässt sich unter „Hände“ einstellen, 0 schaltet es ab.
+- **Auflösung:** Steht sie auf „automatisch“, misst das Programm, wie lange die Grafikkarte an den Händen zeichnet, und wählt die höchste Auflösung, die höchstens etwa ein Zwölftel der Zeit je Bild kostet.
 
 Die Stoffe stammen aus Materialscans von [Poly Haven](https://polyhaven.com) (Lizenz CC0): [Knitted Fleece](https://polyhaven.com/a/knitted_fleece), [Scuba Suede](https://polyhaven.com/a/scuba_suede) und [Leather Red 02](https://polyhaven.com/a/leather_red_02).
 
@@ -186,7 +197,7 @@ ctest --test-dir build -C Release
 
 | Ordner | Inhalt |
 |---|---|
-| `src/core` | Mathematik, Handmodell, Lenkräder, Greifen und Schalten, Lenkradsuche, Selbstkalibrierung, Licht, Nummernpad, Telemetrie, Einstellungen (plattformunabhängig, unter Linux testbar) |
+| `src/core` | Mathematik, Handmodell, Lenkräder, Greifen und Schalten, Lenkradsuche, Selbstkalibrierung, Licht, Erschütterungen, Nummernpad, Telemetrie, Einstellungen (plattformunabhängig, unter Linux testbar) |
 | `src/win` | Ultraleap-Anbindung, Direct3D-Renderer, OpenXR-Bausteine, genutzt von Programm und Layer |
 | `src/layer` | OpenXR-Layer für iRacing |
 | `src/app` | Programm: Menü-Sitzung, Fensteraufnahme, Oberfläche |

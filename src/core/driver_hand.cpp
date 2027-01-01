@@ -1,5 +1,6 @@
 #include "core/driver_hand.h"
 
+#include <bit>
 #include <utility>
 
 #include "core/hand_mesh.h"
@@ -201,7 +202,21 @@ void DriverHand::startBlend(const WheelHold* hold, bool turns, float seconds) {
     m_blendSeconds = seconds;
 }
 
-bool DriverHand::update(bool left, const Hand* measured, const WheelHold* hold, Options options, float dt) {
+int KeyReach::update(uint32_t pressed, float dt) {
+    constexpr float kLeast = 0.45f, kLinger = 0.35f;  // ein kurzer Druck soll zu sehen sein, und oft folgt gleich der nächste
+    const uint32_t fresh = pressed & ~std::exchange(m_before, pressed);
+    if (fresh) {
+        m_key = std::countr_zero(fresh);
+        m_since = m_loose = 0;
+    }
+    if (m_key < 0) return -1;
+    m_since += dt;
+    m_loose = pressed >> m_key & 1 ? 0 : m_loose + dt;
+    if (m_since > kLeast && m_loose > kLinger) m_key = -1;
+    return m_key;
+}
+
+bool DriverHand::update(bool left, const Hand* measured, const WheelHold* hold, Options options, float dt, const KeyPress* press) {
     constexpr float kPatience = 0.2f;  // so lange darf eine freie Hand aussetzen, ohne dass sie losfährt
     Hand target;
     if (measured) {
@@ -213,18 +228,20 @@ bool DriverHand::update(bool left, const Hand* measured, const WheelHold* hold, 
             m_grip.reset();
             m_live = *measured;
         }
-        if (m_known && m_lost > 0) startBlend(hold, held, m_parked ? 0.2f : 0.1f);
+        if (m_known && m_lost > 0) startBlend(hold, held && m_key < 0, m_parked ? 0.2f : 0.1f);
         m_parked = false;
+        m_key = -1;
         m_lost = 0;
         target = m_live;
     } else {
         m_lost += dt;
         if (!hold || !options.keep) {
             m_parked = false;
+            m_key = -1;
             return false;
         }
         if (m_restShape != hold->shape || m_restScale != hold->scale) m_parked = false;  // anderes Auto oder neu ausgerichtet
-        if (!m_parked && m_known && !m_grip.holding() && m_lost < kPatience) return true;
+        if (!m_parked && !press && m_known && !m_grip.holding() && m_lost < kPatience) return true;
         if (!m_parked) {
             // Wo sie zuletzt hielt, bleibt sie, solange die Wippe von dort zu erreichen ist.
             const WheelPaddle& paddle = hold->shape->paddle;
@@ -244,28 +261,45 @@ bool DriverHand::update(bool left, const Hand* measured, const WheelHold* hold, 
             m_parked = true;
         }
         target = transformHand(hold->wheel, m_rest);
-        aimArm(target, transform(hold->column, m_elbow), length(m_rest.elbow - m_rest.wrist));
+        const Vec3 elbow = transform(hold->column, m_elbow);
+        aimArm(target, elbow, length(m_rest.elbow - m_rest.wrist));
+        if (press) {
+            // Die Taste ist schon unten, wenn sie gemeldet wird: Die Hand muss sich beeilen.
+            if (m_key != press->key) {
+                const float way = length(press->tip - m_base.joints[1][kFingerJoints - 1]);
+                startBlend(hold, m_key < 0, m_known ? clampf(way / 2.4f, 0.07f, 0.24f) : 0.01f);
+                m_key = press->key;
+                m_lift = 0;
+            }
+            m_lift = clampf(m_lift + (press->down ? -dt : dt) * 0.12f, 0, 0.012f);
+            KeyPress now = *press;
+            now.tip = now.tip + now.out * (m_lift + 0.05f * (1 - smooth(std::min(m_blend + dt / m_blendSeconds, 1.0f))));
+            target = pressingHand(left, m_known ? &m_live : nullptr, now, elbow);
+        } else if (m_key >= 0) {
+            m_key = -1;
+            startBlend(hold, false, clampf(0.15f + length(target.palm - m_base.palm) / 1.5f, 0.15f, 0.5f));
+        }
     }
     m_blend = m_fromTurns && !hold ? 1.0f : std::min(m_blend + dt / m_blendSeconds, 1.0f);
     const Hand from = m_fromTurns && hold ? transformHand(hold->wheel, m_from) : m_from;
     m_base = m_blend < 1 ? blendHands(from, target, smooth(m_blend)) : target;
     m_base.left = left;
     m_known = true;
-    const bool atWheel = hold && options.shift && (m_parked || m_grip.holding() || m_grip.inReach());
+    const bool atWheel = hold && options.shift && m_key < 0 && (m_parked || m_grip.holding() || m_grip.inReach());
     m_shown = hold ? m_paddle.apply(m_base, *hold->shape, hold->wheel, hold->scale, atWheel, dt) : m_base;
     return true;
 }
 
 // ---------------------------------------------------------------------------------------------
 
-Hand curledHand(float fingers, float thumb) {
+static Hand bentHand(const float (&angles)[kFingers]) {
     Hand h = bindHand();
     for (int f = 0; f < kFingers; ++f) {
         const Vec3 axis = f == 0 ? Vec3{0.2f, 0.9f, -0.3f} : Vec3{1, 0, 0};
         float angle = 0;
         Vec3 old = h.joints[f][1], fresh = old;
         for (int j = 2; j < kFingerJoints; ++j) {
-            angle += f == 0 ? thumb : fingers;
+            angle += angles[f];
             const Vec3 segment = h.joints[f][j] - old;
             old = h.joints[f][j];
             fresh = fresh + rotate(axisAngle(axis, angle), segment);
@@ -273,6 +307,26 @@ Hand curledHand(float fingers, float thumb) {
         }
     }
     return h;
+}
+
+Hand curledHand(float fingers, float thumb) { return bentHand({thumb, fingers, fingers, fingers, fingers}); }
+
+Hand pressingHand(bool left, const Hand* own, const KeyPress& press, Vec3 elbow) {
+    // Der Zeigefinger tippt, die anderen schweben leicht gekrümmt über den Tasten.
+    Hand hand = bentHand({-0.22f, -0.32f, -0.13f, -0.14f, -0.20f});
+    if (left) hand = mirroredHand(hand);
+    if (own) hand = withMeasures(hand, *own);
+    // Die Finger zeigen vom Arm weg und ein Stück die Tasten hinauf, der Handrücken schaut zum Betrachter.
+    const Vec3 out = normalizeOr(press.out, {0, 0, 1});
+    Vec3 fingers = normalizeOr(press.tip - elbow, -out) * 0.75f + normalizeOr(press.up, {0, 1, 0}) * 0.55f;
+    if (const float away = dot(fingers, out); away > -0.15f) fingers = fingers - out * (away + 0.15f);
+    const Vec3 z = -normalizeOr(fingers, -out);
+    const Vec3 back = normalizeOr(out - z * dot(out, z), {0, 1, 0});
+    const Pose frame = handFrame(hand);
+    const Quat q = fromAxes(normalizeOr(cross(back, z), {1, 0, 0}), back, z) * conjugate(frame.q);
+    hand = transformHand({q, press.tip - rotate(q, hand.joints[1][kFingerJoints - 1])}, hand);
+    aimArm(hand, elbow, length(hand.elbow - hand.wrist));
+    return hand;
 }
 
 Hand mirroredHand(Hand h) {

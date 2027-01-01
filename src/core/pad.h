@@ -4,11 +4,14 @@
 // z = aus den Tasten heraus zum Betrachter.
 #pragma once
 
+#include <array>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "core/config.h"
 #include "core/math.h"
+#include "core/telemetry.h"
 
 namespace vra {
 
@@ -27,7 +30,8 @@ constexpr float kPadWidth = 4 * kPadPitch + 2 * kPadMargin, kPadHeight = 5 * kPa
 
 Pose padPose(const PadPlacement& placement);
 PadPlacement padPlacement(const Pose& pose, const PadPlacement& like);  // Gegenstück, Größe wie bei like
-// Mitte einer Taste im Raum.
+// Mitte einer Taste im Raum. Die Spitze eines Fingers, der sie drückt, liegt kFingerDepth darüber.
+constexpr float kFingerDepth = 0.009f;  // von der gemessenen Fingerspitze bis zur Außenseite des Handschuhs
 Vec3 padKeyPoint(const PadPlacement& placement, int key);
 
 // Eine Taste wurde gedrückt, während die gemessene Fingerspitze an dieser Stelle war.
@@ -59,8 +63,22 @@ struct SimMessage {
     int type, mode, value;
 };
 // Was ein Befehl beim gegenwärtigen Boxenauftrag bedeutet.
-struct PitState;
 std::vector<SimMessage> padMessages(int command, const PitState& pit);
+
+// Werte aus dem Auto, die auf einer Taste stehen können. Die Zahlen stehen in der config.ini.
+enum PadValue : int {
+    kPadNoValue = 0,
+    kPadTraction, kPadTraction2, kPadAbs, kPadBrakeBias, kPadEngineMap, kPadRollFront, kPadRollRear, kPadLimiter,
+    kPadFuelLevel, kPadPitFuel, kPadPitTires, kPadPitTiresLeft, kPadPitTiresRight, kPadPitWindshield, kPadPitRepair,
+    kPadValues
+};
+const char* padValueName(int value);  // zur Auswahl im Programm
+// Der Wert als Text, kurz genug für eine Taste. Leer: keiner, oder das Auto meldet ihn nicht.
+std::string padValueText(int value, const DashState& dash);
+// Wert, der zu einer Funktion mit diesem Namen gehört; kPadNoValue: keiner.
+int padValueOf(const std::string& label);
+using PadTexts = std::array<std::string, kPadKeys>;
+PadTexts padTexts(const PadConfig& pad, const DashState& dash);
 
 // Fertige Funktionen zur Auswahl.
 struct PadFunction {
@@ -68,6 +86,7 @@ struct PadFunction {
     const char* label;    // kurz genug für eine Taste
     const char* details;  // Name in iRacing oder Erklärung
     int color, signal, command;
+    int value = kPadNoValue;
 };
 std::span<const PadFunction> padCatalog();
 

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <cmath>
 
 #include "core/telemetry.h"
 
@@ -9,7 +11,6 @@ namespace vra {
 namespace {
 
 constexpr float kMm = 0.001f;
-constexpr float kFingerDepth = 9 * kMm;  // von der gemessenen Fingerspitze bis zur Außenseite des Handschuhs
 
 constexpr PadKey key(const char* name, float column, float row, float columns = 1, float rows = 1) {
     return {name, (column + columns * 0.5f - 2) * kPadPitch, (2.5f - row - rows * 0.5f) * kPadPitch, columns * kPadPitch, rows * kPadPitch};
@@ -77,59 +78,65 @@ enum PitFlag { kLeftTires = 0x01 | 0x04, kRightTires = 0x02 | 0x08, kAllTires = 
 constexpr char kPit[] = "Boxenstopp (wirkt sofort)", kViews[] = "Anzeigen und Auto (Werkstasten von iRacing)",
                kCar[] = "Einmal in iRacing festlegen", kChats[] = "Chat-Makros (wirkt sofort)";
 constexpr PadFunction kCatalog[] = {
-    {kPit, "Tanken", "an- und abwählen", 2, 0, kPadFuel},
-    {kPit, "Tanken +5 L", "5 Liter mehr", 2, 0, kPadFuelMore},
-    {kPit, "Tanken −5 L", "5 Liter weniger", 2, 0, kPadFuelLess},
-    {kPit, "Alle Reifen", "an- und abwählen", 6, 0, kPadTires},
-    {kPit, "Reifen links", "an- und abwählen", 6, 0, kPadTiresLeft},
-    {kPit, "Reifen rechts", "an- und abwählen", 6, 0, kPadTiresRight},
-    {kPit, "Scheibe", "Scheibe reinigen an- und abwählen", 3, 0, kPadWindshield},
-    {kPit, "Fast Repair", "Schnellreparatur an- und abwählen", 1, 0, kPadFastRepair},
-    {kPit, "Kein Service", "alles abwählen", 0, 0, kPadClearPit},
+    {kPit, "Tanken", "an- und abwählen", 2, 0, kPadFuel, kPadPitFuel},
+    {kPit, "Tanken +5 L", "5 Liter mehr", 2, 0, kPadFuelMore, kPadPitFuel},
+    {kPit, "Tanken −5 L", "5 Liter weniger", 2, 0, kPadFuelLess, kPadPitFuel},
+    {kPit, "Alle Reifen", "an- und abwählen", 6, 0, kPadTires, kPadPitTires},
+    {kPit, "Reifen links", "an- und abwählen", 6, 0, kPadTiresLeft, kPadPitTiresLeft},
+    {kPit, "Reifen rechts", "an- und abwählen", 6, 0, kPadTiresRight, kPadPitTiresRight},
+    {kPit, "Scheibe", "Scheibe reinigen an- und abwählen", 3, 0, kPadWindshield, kPadPitWindshield},
+    {kPit, "Fast Repair", "Schnellreparatur an- und abwählen", 1, 0, kPadFastRepair, kPadPitRepair},
+    {kPit, "Kein Service", "alles abwählen", 0, 0, kPadClearPit, 0},
 
-    {kViews, "Zeiten", "Lap Timing, F1", 0, kF1, 0},
-    {kViews, "Platz", "Standings, F2", 0, kF1 + 1, 0},
-    {kViews, "Abstand", "Relative, F3", 0, kF1 + 2, 0},
-    {kViews, "Sprit", "Fuel, F4", 0, kF1 + 3, 0},
-    {kViews, "Reifen", "Tires, F5", 0, kF1 + 4, 0},
-    {kViews, "Reifen Info", "Tire Info, F6", 0, kF1 + 5, 0},
-    {kViews, "Box", "Pit-stop Adjustments, F7", 0, kF1 + 6, 0},
-    {kViews, "Auto", "In-car Adjustments, F8", 0, kF1 + 7, 0},
-    {kViews, "Spiegel", "Mirror Adjustments, F9", 0, kF1 + 8, 0},
-    {kViews, "Funk", "Radio Adjustments, F10", 0, kF1 + 9, 0},
-    {kViews, "Hoch", "Auswahl in der Anzeige, Pfeil hoch", 3, kUp, 0},
-    {kViews, "Runter", "Auswahl in der Anzeige, Pfeil runter", 3, kDown, 0},
-    {kViews, "Mehr", "Gewählten Wert erhöhen, Pfeil rechts", 3, kRight, 0},
-    {kViews, "Weniger", "Gewählten Wert senken, Pfeil links", 3, kLeft, 0},
-    {kViews, "An/Aus", "Gewählten Wert umschalten, Leertaste", 3, kSpace, 0},
-    {kViews, "Starter", "Starter, S", 2, 'S', 0},
-    {kViews, "Zündung", "Ignition, I", 1, 'I', 0},
+    {kViews, "Zeiten", "Lap Timing, F1", 0, kF1, 0, 0},
+    {kViews, "Platz", "Standings, F2", 0, kF1 + 1, 0, 0},
+    {kViews, "Abstand", "Relative, F3", 0, kF1 + 2, 0, 0},
+    {kViews, "Sprit", "Fuel, F4", 0, kF1 + 3, 0, kPadFuelLevel},
+    {kViews, "Reifen", "Tires, F5", 0, kF1 + 4, 0, 0},
+    {kViews, "Reifen Info", "Tire Info, F6", 0, kF1 + 5, 0, 0},
+    {kViews, "Box", "Pit-stop Adjustments, F7", 0, kF1 + 6, 0, 0},
+    {kViews, "Auto", "In-car Adjustments, F8", 0, kF1 + 7, 0, 0},
+    {kViews, "Spiegel", "Mirror Adjustments, F9", 0, kF1 + 8, 0, 0},
+    {kViews, "Funk", "Radio Adjustments, F10", 0, kF1 + 9, 0, 0},
+    {kViews, "Hoch", "Auswahl in der Anzeige, Pfeil hoch", 3, kUp, 0, 0},
+    {kViews, "Runter", "Auswahl in der Anzeige, Pfeil runter", 3, kDown, 0, 0},
+    {kViews, "Mehr", "Gewählten Wert erhöhen, Pfeil rechts", 3, kRight, 0, 0},
+    {kViews, "Weniger", "Gewählten Wert senken, Pfeil links", 3, kLeft, 0, 0},
+    {kViews, "An/Aus", "Gewählten Wert umschalten, Leertaste", 3, kSpace, 0, 0},
+    {kViews, "Starter", "Starter, S", 2, 'S', 0, 0},
+    {kViews, "Zündung", "Ignition, I", 1, 'I', 0, 0},
 
-    {kCar, "Pit Limiter", "Pit Speed Limiter", 5, 0, 0},
-    {kCar, "TC +", "Traction Control", 3, 0, 0},
-    {kCar, "TC −", "Traction Control", 3, 0, 0},
-    {kCar, "ABS +", "ABS", 4, 0, 0},
-    {kCar, "ABS −", "ABS", 4, 0, 0},
-    {kCar, "Bremse vorne", "Brake Bias +", 1, 0, 0},
-    {kCar, "Bremse hinten", "Brake Bias −", 1, 0, 0},
-    {kCar, "Motor +", "Motorkennfeld", 5, 0, 0},
-    {kCar, "Motor −", "Motorkennfeld", 5, 0, 0},
-    {kCar, "Lichthupe", "Headlight Flash", 0, 0, 0},
-    {kCar, "Wischer", "Scheibenwischer", 0, 0, 0},
-    {kCar, "Dash", "Seite im Display des Autos", 0, 0, 0},
-    {kCar, "Sprechen", "Push to Talk", 2, 0, 0},
-    {kCar, "Blick links", "Look Left", 0, 0, 0},
-    {kCar, "Blick rechts", "Look Right", 0, 0, 0},
-    {kCar, "VR Mitte", "Recenter Head Mounted Display", 6, 0, 0},
+    {kCar, "Pit Limiter", "Pit Speed Limiter", 5, 0, 0, kPadLimiter},
+    {kCar, "TC +", "Traction Control", 3, 0, 0, kPadTraction},
+    {kCar, "TC −", "Traction Control", 3, 0, 0, kPadTraction},
+    {kCar, "ABS +", "ABS", 4, 0, 0, kPadAbs},
+    {kCar, "ABS −", "ABS", 4, 0, 0, kPadAbs},
+    {kCar, "Bremse vorne", "Brake Bias +", 1, 0, 0, kPadBrakeBias},
+    {kCar, "Bremse hinten", "Brake Bias −", 1, 0, 0, kPadBrakeBias},
+    {kCar, "Motor +", "Motorkennfeld", 5, 0, 0, kPadEngineMap},
+    {kCar, "Motor −", "Motorkennfeld", 5, 0, 0, kPadEngineMap},
+    {kCar, "TC 2 +", "Traction Control 2", 3, 0, 0, kPadTraction2},
+    {kCar, "TC 2 −", "Traction Control 2", 3, 0, 0, kPadTraction2},
+    {kCar, "Stabi vorn +", "Anti-Roll Front", 4, 0, 0, kPadRollFront},
+    {kCar, "Stabi vorn −", "Anti-Roll Front", 4, 0, 0, kPadRollFront},
+    {kCar, "Stabi hinten +", "Anti-Roll Rear", 4, 0, 0, kPadRollRear},
+    {kCar, "Stabi hinten −", "Anti-Roll Rear", 4, 0, 0, kPadRollRear},
+    {kCar, "Lichthupe", "Headlight Flash", 0, 0, 0, 0},
+    {kCar, "Wischer", "Scheibenwischer", 0, 0, 0, 0},
+    {kCar, "Dash", "Seite im Display des Autos", 0, 0, 0, 0},
+    {kCar, "Sprechen", "Push to Talk", 2, 0, 0, 0},
+    {kCar, "Blick links", "Look Left", 0, 0, 0, 0},
+    {kCar, "Blick rechts", "Look Right", 0, 0, 0, 0},
+    {kCar, "VR Mitte", "Recenter Head Mounted Display", 6, 0, 0, 0},
 
-    {kChats, "Chat 1", "Auto Chat 1", 0, 0, kPadChat + 1}, {kChats, "Chat 2", "Auto Chat 2", 0, 0, kPadChat + 2},
-    {kChats, "Chat 3", "Auto Chat 3", 0, 0, kPadChat + 3}, {kChats, "Chat 4", "Auto Chat 4", 0, 0, kPadChat + 4},
-    {kChats, "Chat 5", "Auto Chat 5", 0, 0, kPadChat + 5}, {kChats, "Chat 6", "Auto Chat 6", 0, 0, kPadChat + 6},
-    {kChats, "Chat 7", "Auto Chat 7", 0, 0, kPadChat + 7}, {kChats, "Chat 8", "Auto Chat 8", 0, 0, kPadChat + 8},
-    {kChats, "Chat 9", "Auto Chat 9", 0, 0, kPadChat + 9}, {kChats, "Chat 10", "Auto Chat 10", 0, 0, kPadChat + 10},
-    {kChats, "Chat 11", "Auto Chat 11", 0, 0, kPadChat + 11}, {kChats, "Chat 12", "Auto Chat 12", 0, 0, kPadChat + 12},
-    {kChats, "Chat 13", "Auto Chat 13", 0, 0, kPadChat + 13}, {kChats, "Chat 14", "Auto Chat 14", 0, 0, kPadChat + 14},
-    {kChats, "Chat 15", "Auto Chat 15", 0, 0, kPadChat + 15},
+    {kChats, "Chat 1", "Auto Chat 1", 0, 0, kPadChat + 1, 0}, {kChats, "Chat 2", "Auto Chat 2", 0, 0, kPadChat + 2, 0},
+    {kChats, "Chat 3", "Auto Chat 3", 0, 0, kPadChat + 3, 0}, {kChats, "Chat 4", "Auto Chat 4", 0, 0, kPadChat + 4, 0},
+    {kChats, "Chat 5", "Auto Chat 5", 0, 0, kPadChat + 5, 0}, {kChats, "Chat 6", "Auto Chat 6", 0, 0, kPadChat + 6, 0},
+    {kChats, "Chat 7", "Auto Chat 7", 0, 0, kPadChat + 7, 0}, {kChats, "Chat 8", "Auto Chat 8", 0, 0, kPadChat + 8, 0},
+    {kChats, "Chat 9", "Auto Chat 9", 0, 0, kPadChat + 9, 0}, {kChats, "Chat 10", "Auto Chat 10", 0, 0, kPadChat + 10, 0},
+    {kChats, "Chat 11", "Auto Chat 11", 0, 0, kPadChat + 11, 0}, {kChats, "Chat 12", "Auto Chat 12", 0, 0, kPadChat + 12, 0},
+    {kChats, "Chat 13", "Auto Chat 13", 0, 0, kPadChat + 13, 0}, {kChats, "Chat 14", "Auto Chat 14", 0, 0, kPadChat + 14, 0},
+    {kChats, "Chat 15", "Auto Chat 15", 0, 0, kPadChat + 15, 0},
 };
 
 }  // namespace
@@ -197,6 +204,57 @@ PadConfig::PadConfig() {
 int padOwnSignal(int key) { return key >= 0 && key < kPadKeys ? kOwn[static_cast<size_t>(key)] : 0; }
 
 std::span<const PadFunction> padCatalog() { return kCatalog; }
+
+const char* padValueName(int value) {
+    static constexpr const char* kNames[kPadValues] = {
+        "keiner", "Traktionskontrolle", "Traktionskontrolle 2", "ABS", "Bremsbalance", "Motorkennfeld", "Stabilisator vorne", "Stabilisator hinten",
+        "Pit Limiter", "Sprit im Tank", "Box: Sprit", "Box: alle Reifen", "Box: Reifen links", "Box: Reifen rechts", "Box: Scheibe", "Box: Schnellreparatur"};
+    return kNames[value > 0 && value < kPadValues ? value : 0];
+}
+
+std::string padValueText(int value, const DashState& dash) {
+    const auto number = [](float v, int digits, const char* unit) -> std::string {
+        if (!std::isfinite(v)) return {};
+        if (digits == 0 && std::fabs(v - std::round(v)) > 0.05f) digits = 1;
+        char text[32];  // to_chars schreibt überall einen Punkt, gleich was das Spiel für die Sprache einstellt
+        const auto [end, error] = std::to_chars(text, text + sizeof(text), v, std::chars_format::fixed, digits);
+        return error == std::errc{} ? std::string(text, end) + unit : std::string{};
+    };
+    const auto flag = [&dash](int bits) -> std::string {
+        return !dash.pitKnown ? "" : (dash.pit.services & bits) == bits ? "an" : "aus";
+    };
+    switch (value) {
+        case kPadTraction: return number(dash.traction, 0, "");
+        case kPadTraction2: return number(dash.traction2, 0, "");
+        case kPadAbs: return number(dash.abs, 0, "");
+        case kPadBrakeBias: return number(dash.brakeBias, 1, " %");
+        case kPadEngineMap: return number(dash.engineMap, 0, "");
+        case kPadRollFront: return number(dash.rollFront, 0, "");
+        case kPadRollRear: return number(dash.rollRear, 0, "");
+        case kPadLimiter: return !std::isfinite(dash.limiter) ? "" : dash.limiter != 0 ? "an" : "aus";
+        case kPadFuelLevel: return std::isfinite(dash.fuelLiters) ? number(std::round(dash.fuelLiters), 0, " L") : "";
+        case kPadPitFuel: return flag(kFuelFill) == "an" ? number(std::round(dash.pit.fuelLiters), 0, " L") : flag(kFuelFill);
+        case kPadPitTires: return flag(kAllTires);
+        case kPadPitTiresLeft: return flag(kLeftTires);
+        case kPadPitTiresRight: return flag(kRightTires);
+        case kPadPitWindshield: return flag(kWindshieldFlag);
+        case kPadPitRepair: return flag(kFastRepairFlag);
+        default: return {};
+    }
+}
+
+int padValueOf(const std::string& label) {
+    for (const PadFunction& f : kCatalog) {
+        if (label == f.label) return f.value;
+    }
+    return kPadNoValue;
+}
+
+PadTexts padTexts(const PadConfig& pad, const DashState& dash) {
+    PadTexts texts;
+    for (int i = 0; i < kPadKeys && pad.values; ++i) texts[i] = padValueText(pad.buttons[i].value, dash);
+    return texts;
+}
 
 bool padUsed(const PadConfig& pad, int slot) {
     const PadButton& b = pad.buttons[slot];
@@ -276,7 +334,7 @@ bool placePad(PadConfig& pad, int slot, const PadFunction& function) {
     }
     PadButton& button = pad.buttons[slot];
     const int keep = function.signal == 0 && pooled(button.signal) ? button.signal : 0;
-    button = {function.label, function.color, function.signal ? function.signal : keep, function.command};
+    button = {function.label, function.color, function.signal ? function.signal : keep, function.command, function.value};
     normalizePad(pad);
     return true;
 }

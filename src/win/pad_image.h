@@ -15,7 +15,8 @@ struct PadImage {
     // RGBA, sRGB, Farbe mit Deckkraft vormultipliziert. In pressed leuchten alle Tasten.
     std::vector<uint32_t> normal, pressed;
 };
-PadImage drawPad(const PadConfig& config);
+// values: Werte aus dem Auto, leer = keiner.
+PadImage drawPad(const PadConfig& config, const PadTexts& values = {});
 // Ergeben beide Einstellungen dasselbe Bild?
 bool samePadImage(const PadConfig& a, const PadConfig& b);
 

@@ -342,6 +342,52 @@ if wanted("finden"):
         stop(app, "VR-Assistent.exe")
         check("VERSTOSS" not in read(out / "finden_laufzeit.log"), "keine Regelverstöße gegen OpenXR")
 
+if wanted("werte"):
+    print("Werte aus dem Auto auf den Tasten")
+    keys = config + "hands_enabled = 0\npad_enabled = 1\npad_size_percent = 200\npad_x_mm = -60\npad_y_mm = 0\npad_z_mm = -220\npad_tilt_deg = 0\npad_lean_deg = 0\npad_7_label = TC +\npad_8_label = Bremse vorne\npad_9_label = ABS +\n"
+    amber = lambda path: pixel_share(path, lambda r, g, b: r > 120 and 0.55 * r < g < 0.85 * r and b < 0.5 * r)
+    configure(keys)
+    # Ab Bild 60 schaltet die Attrappe in jedem Bild hoch und verstellt dabei die Traktionskontrolle.
+    code, text, frames, hands, bad = simulate("werte", shots="55,85", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", SIM_SHIFT="60", MOCK_STILL="1")
+    first, second = out / "werte_55.bmp", out / "werte_85.bmp"
+    check(code == 0 and bad == 0, "keine Fehler")
+    check(amber(first) > 0.0003, f"Werte sind zu sehen ({amber(first):.3%} des Bildes)")
+    change = max(difference(first, second, side) for side in (0, 1))
+    check(0.0001 < change < 0.01, f"und folgen dem Auto ({change:.3%} verändert)")
+    configure(keys + "pad_values = 0\n")
+    code, text, frames, hands, bad = simulate("werte_aus", shots="55", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", MOCK_STILL="1")
+    check(code == 0 and amber(out / "werte_aus_55.bmp") < 0.00001, "lassen sich abschalten")
+
+if wanted("greifen"):
+    print("Ungesehene Hand greift zur Buttonbox")
+    # Die Attrappe hält die 5 in den Bildern 40 bis 59 gedrückt, da sieht der Sensor schon lange nichts mehr.
+    moved = {}
+    for name, extra in (("greifen", ""), ("greifen_aus", "pad_reach = 0\n")):
+        configure(config + "pad_enabled = 1\n" + extra)
+        code, text, frames, hands, bad = simulate(name, frames=62, shots="39,58", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", SIM_LOSE="12", SIM_KEY="101",
+                                                  MOCK_STILL="1")
+        check(code == 0 and bad == 0, f"{name}: keine Fehler")
+        moved[name] = [difference(out / f"{name}_39.bmp", out / f"{name}_58.bmp", side) for side in (0, 1)]
+    left, right = moved["greifen"]
+    check(right > 0.01 > 10 * left, f"rechte Hand geht zur Taste, linke bleibt am Lenkrad (links {left:.3%}, rechts {right:.3%} verändert)")
+    check(moved["greifen_aus"][1] < 0.3 * right, f"lässt sich abschalten (rechts {moved['greifen_aus'][1]:.3%} verändert)")
+    yellow = pixel_share(out / "greifen_39.bmp", lambda r, g, b: r > 90 and 0.6 * r < g < r and b < 0.45 * g)
+    check(yellow > 0.0005, f"Handschuhe tragen die Farbe des Rennanzugs ({yellow:.2%} des Bildes gelb)")
+
+if wanted("kerb"):
+    print("Zittern auf dem Kerb")
+    moved = {}
+    for name, extra in (("kerb", ""), ("kerb_aus", "hands_shake = 0\n")):
+        configure(config + extra)
+        code, text, frames, hands, bad = simulate(name, frames=54, shots="48,49,50", SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", SIM_LOSE="12", SIM_KERB="1",
+                                                  MOCK_STILL="1")
+        check(code == 0 and bad == 0, f"{name}: keine Fehler")
+        moved[name] = max(difference(out / f"{name}_48.bmp", out / f"{name}_{n}.bmp", side) for side in (0, 1) for n in (49, 50))
+    spent = [float(v) for v in re.findall(r"256 Pixel (\d+\.\d+) ms", read(app_data / "testfahrt.txt"))]
+    check(max(spent, default=0) > 0, f"Zeichenzeit der Grafikkarte wird gemessen ({max(spent, default=0):.1f} ms)")
+    check(moved["kerb"] > 0.0005, f"Hände zittern ({moved['kerb']:.3%} verändert)")
+    check(moved["kerb_aus"] < 0.0001, f"lässt sich abschalten ({moved['kerb_aus']:.3%} verändert)")
+
 if wanted("fremd"):
     print("Fremdes OpenXR-Programm")
     configure(base)

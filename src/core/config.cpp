@@ -43,11 +43,14 @@ void visit(Config& c, Visitor&& v) {
     v("hands_shift_paddles", c.hands.shiftPaddles);
     choice("hands_mode", c.hands.mode);
     v("hands_resolution", c.hands.resolution, 256, 2048);
+    v("hands_auto_resolution", c.hands.autoResolution);
     v("hands_opacity", c.hands.opacity, 0.1f, 1.f);
     v("hands_brightness", c.hands.brightness, 0.05f, 2.f);
     v("hands_color_r", c.hands.color[0], 0.f, 1.f);
     v("hands_color_g", c.hands.color[1], 0.f, 1.f);
     v("hands_color_b", c.hands.color[2], 0.f, 1.f);
+    v("hands_suit_color", c.hands.suitColor);
+    v("hands_shake", c.hands.shake, 0.f, 2.f);
     v("hands_prediction_ms", c.hands.predictionMs, 0.f, 50.f);
 
     v("hands_game_light", c.hands.gameLight);
@@ -94,6 +97,8 @@ void visit(Config& c, Visitor&& v) {
     v("pad_turn_deg", c.pad.place.turnDeg, -180.f, 180.f);
     v("pad_size_percent", c.pad.place.sizePercent, 70.f, 200.f);
     v("pad_brightness", c.pad.brightness, 0.1f, 1.5f);
+    v("pad_values", c.pad.values);
+    v("pad_reach", c.pad.reach);
     const char* const padNames[kPadKeys] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "comma", "enter",
                                             "plus", "minus", "times", "divide", "numlock"};
     for (int i = 0; i < kPadSlots; ++i) {
@@ -102,6 +107,7 @@ void visit(Config& c, Visitor&& v) {
         v((name + "_color").c_str(), c.pad.buttons[i].color, 0, kPadColors - 1);
         v((name + "_signal").c_str(), c.pad.buttons[i].signal, 0, 254);
         v((name + "_command").c_str(), c.pad.buttons[i].command, 0, int{kPadCommandMax});
+        v((name + "_value").c_str(), c.pad.buttons[i].value, -1, kPadValues - 1);
     }
 
     v("menu_automatic", c.panel.automatic);
@@ -217,6 +223,9 @@ int WheelConfig::indexOf(std::string_view carPath) const {
 Config Config::parse(const std::string& text) {
     Config c;
     c.wheel.cars.resize(kMaxCars);
+    // Fehlen diese Angaben, stammt die Datei aus einer älteren Version: Dann gilt, was dort von Hand eingestellt war.
+    bool knowsSuit = false, knowsAuto = false;
+    for (PadButton& b : c.pad.buttons) b.value = -1;
     std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
@@ -224,7 +233,15 @@ Config Config::parse(const std::string& text) {
         if (eq == std::string::npos) continue;
         const std::string key = trim(line.substr(0, eq));
         const std::string value = trim(line.substr(eq + 1));
+        knowsSuit |= key == "hands_suit_color";
+        knowsAuto |= key == "hands_auto_resolution";
         visit(c, Reader{key, value});
+    }
+    const HandConfig usual;
+    if (!knowsSuit) c.hands.suitColor = std::equal(std::begin(usual.color), std::end(usual.color), c.hands.color);
+    if (!knowsAuto) c.hands.autoResolution = c.hands.resolution == usual.resolution;
+    for (PadButton& b : c.pad.buttons) {
+        if (b.value < 0) b.value = padValueOf(b.label);
     }
     normalizePad(c.pad);
     // Nur Lenkräder mit Namen und Form sind zu gebrauchen.

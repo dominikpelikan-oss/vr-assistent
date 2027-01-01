@@ -33,7 +33,7 @@ PadImage drawHint(Hint hint, int progress) {
             uint32_t pixel = static_cast<uint32_t>(alpha * 255 + 0.5f) << 24;
             for (int c = 0; c < 3; ++c) {
                 float v = 18.0f + 3 * c;
-                if (onBar) v = x < barEnd ? accent(c) : 52;
+                if (onBar) v = x < barEnd ? static_cast<float>(accent(c)) : 52.0f;
                 v += (accent(c) - v) * rim;
                 v += (244 - v) * ink;
                 pixel |= static_cast<uint32_t>(v * alpha + 0.5f) << (8 * c);
