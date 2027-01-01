@@ -1,0 +1,4 @@
+{
+    "file_format_version": "1.0.0",
+    "runtime": { "name": "VR-Assistent Testlaufzeit", "library_path": ".\\mock_runtime.dll" }
+}

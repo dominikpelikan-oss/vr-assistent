@@ -1,0 +1,166 @@
+#include "win/pad_image.h"
+
+#include "win/lettering.h"
+
+#include <cmath>
+
+namespace vra {
+namespace {
+
+constexpr float kScale = 6;  // Pixel je mm
+constexpr int kWidth = static_cast<int>(kPadWidth * kScale + 0.5f), kHeight = static_cast<int>(kPadHeight * kScale + 0.5f);
+
+struct Color {
+    float r, g, b;
+};
+Color operator*(Color c, float s) { return {c.r * s, c.g * s, c.b * s}; }
+Color mix(Color a, Color b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
+
+struct Paint {
+    const char* name;
+    Color color, glow;
+    bool darkText;
+};
+constexpr Paint kPaints[kPadColors] = {
+    {"Schwarz", {46, 48, 53}, {70, 150, 255}, false}, {"Rot", {170, 30, 30}, {255, 84, 70}, false},
+    {"Grün", {26, 120, 58}, {70, 230, 120}, false},   {"Blau", {26, 80, 172}, {80, 160, 255}, false},
+    {"Gelb", {216, 172, 26}, {255, 226, 90}, true},   {"Orange", {206, 94, 18}, {255, 160, 60}, false},
+    {"Weiß", {200, 202, 206}, {255, 255, 255}, true}};
+const Paint& paint(int color) { return kPaints[std::clamp(color, 0, kPadColors - 1)]; }
+
+// Abstand zum Rand eines abgerundeten Rechtecks in mm, innen negativ.
+float box(float x, float y, float halfWidth, float halfHeight, float radius) {
+    const float dx = std::fabs(x) - halfWidth + radius, dy = std::fabs(y) - halfHeight + radius;
+    return std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f) - radius;
+}
+float inside(float distance) { return clampf(0.5f - distance * kScale, 0, 1); }
+
+// Gehäuse an der Stelle x, y (mm ab Mitte, y nach oben).
+Color housing(float x, float y, bool align) {
+    // Köpergewebe wie Kohlefaser
+    const float u = (x + y) * 0.45f, v = (x - y) * 0.45f;
+    const bool over = (static_cast<int>(std::floor(u)) + static_cast<int>(std::floor(v))) % 2 == 0;
+    const float thread = over ? u - std::floor(u) : v - std::floor(v);
+    Color c = Color{30, 32, 36} * ((over ? 1.12f : 0.82f) + 0.30f * thread * (1 - thread) * 4 - 0.15f + 0.10f * y / kPadHeight);
+    const float edge = box(x, y, kPadWidth / 2, kPadHeight / 2, 5);
+    c = mix(c, align ? Color{60, 220, 90} : Color{96, 100, 108}, clampf((edge + (align ? 2.0f : 0.9f)) * 1.5f, 0, 1) * (align ? 1.0f : 0.55f));
+    for (const float side : {-1.0f, 1.0f}) {
+        for (const float end : {-1.0f, 1.0f}) {
+            const float sx = x - side * (kPadWidth / 2 - 4), sy = y - end * (kPadHeight / 2 - 4), d = std::hypot(sx, sy);
+            c = c * (1 - 0.6f * clampf(1 - (d - 2.0f) / 0.7f, 0, 1));
+            Color head = Color{122, 126, 133} * (1 + 0.16f * sy);
+            if (box(sx * 0.8f + sy * 0.6f, sy * 0.8f - sx * 0.6f, 1.4f, 0.28f, 0.1f) < 0) head = head * 0.3f;
+            c = mix(c, head, inside(d - 2.0f));
+        }
+    }
+    return c;
+}
+
+// Taste über dem Untergrund c, x und y ab ihrer Mitte.
+Color button(const PadKey& key, const Paint& p, bool pressed, float x, float y, Color c) {
+    const float halfWidth = key.width / 2 - 0.9f, halfHeight = key.height / 2 - 0.9f;
+    const float outer = box(x, y, halfWidth, halfHeight, 2.6f);
+    c = c * (0.35f + 0.65f * clampf(outer / 1.2f, 0, 1));  // Schatten in der Fuge
+    if (pressed) c = mix(c, p.glow, 0.9f * clampf(1 - outer / 0.9f, 0, 1));
+    // Flanken: oben Licht, unten Schatten
+    const float slope = clampf(y / halfHeight, -1, 1);
+    c = mix(c, p.color * (0.58f + 0.22f * slope), inside(outer));
+    // Oberseite, leicht gewölbt
+    const float top = box(x, y - 0.5f, halfWidth - 1.5f, halfHeight - 1.7f, 2.0f);
+    Color face = p.color * (1.0f + 0.14f * slope - 0.10f * (x * x) / (halfWidth * halfWidth));
+    if (pressed) face = mix(face, p.glow, 0.62f);
+    face = mix(face, {255, 255, 255}, 0.20f * clampf(1 + top / 0.35f, 0, 1) * clampf(0.3f + slope, 0, 1));
+    return mix(c, face, inside(top));
+}
+
+uint32_t pack(Color c, float alpha) {
+    const auto byte = [](float v) { return static_cast<uint32_t>(clampf(v, 0, 255) + 0.5f); };
+    return byte(c.r * alpha) | byte(c.g * alpha) << 8 | byte(c.b * alpha) << 16 | byte(alpha * 255) << 24;
+}
+
+}  // namespace
+
+uint32_t padColor(int color) { return pack(paint(color).color, 1) & 0xFFFFFF; }
+const char* padColorName(int color) { return paint(color).name; }
+bool padDarkText(int color) { return paint(color).darkText; }
+
+RECT padKeyRect(int index) {
+    const PadKey& k = padKeys()[static_cast<size_t>(index)];
+    const auto pixel = [](float mm) { return static_cast<LONG>(std::lround(mm * kScale)); };
+    return {pixel(kPadWidth / 2 + k.x - k.width / 2), pixel(kPadHeight / 2 - k.y - k.height / 2),
+            pixel(kPadWidth / 2 + k.x + k.width / 2), pixel(kPadHeight / 2 - k.y + k.height / 2)};
+}
+
+PadImage drawPad(const PadConfig& config, const PadTexts& values) {
+    PadImage image{static_cast<UINT>(kWidth), static_cast<UINT>(kHeight), {}, {}};
+    image.normal.resize(static_cast<size_t>(kWidth) * kHeight);
+
+    const auto keys = padKeys();
+    Lettering letters(kWidth, kHeight), figures(kWidth, kHeight);
+    RECT screens[kPadKeys] = {};  // Anzeigen für die Werte
+    for (int i = 0; i < kPadKeys; ++i) {
+        RECT area = padKeyRect(i);
+        InflateRect(&area, -static_cast<int>(3.3f * kScale), -static_cast<int>(2.7f * kScale));
+        OffsetRect(&area, 0, -static_cast<int>(0.5f * kScale));
+        const std::string& label = config.buttons[i].label;
+        const std::string name = keys[static_cast<size_t>(i)].name;
+        if (!values[i].empty()) {
+            constexpr int kScreen = static_cast<int>(5.4f * kScale);
+            InflateRect(&area, static_cast<int>(1.3f * kScale), static_cast<int>(0.6f * kScale));
+            screens[i] = {area.left, area.bottom - kScreen, area.right, area.bottom};
+            letters.write(label.empty() ? name : label, {area.left, area.top, area.right, area.bottom - kScreen - static_cast<int>(0.4f * kScale)},
+                          static_cast<int>(4.2f * kScale), DT_VCENTER);
+            figures.write(values[i], screens[i], static_cast<int>(4.6f * kScale), DT_VCENTER);
+        } else if (label.empty()) {
+            letters.write(name, area, static_cast<int>(8 * kScale), DT_VCENTER);
+        } else {
+            // Klein darunter, welche Taste das ist.
+            constexpr int kNameHeight = static_cast<int>(3.2f * kScale);
+            letters.write(label, {area.left, area.top, area.right, area.bottom - kNameHeight}, static_cast<int>(5 * kScale), DT_VCENTER);
+            letters.write(name, {area.left, area.bottom - kNameHeight, area.right, area.bottom}, static_cast<int>(2.4f * kScale), DT_TOP);
+        }
+    }
+    letters.finish();
+    figures.finish();
+
+    const auto position = [](int x, int y) {
+        return std::pair((static_cast<float>(x) + 0.5f) / kScale - kPadWidth / 2, kPadHeight / 2 - (static_cast<float>(y) + 0.5f) / kScale);
+    };
+    for (int y = 0; y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+            const auto [mx, my] = position(x, y);
+            const float alpha = inside(box(mx, my, kPadWidth / 2 - 0.1f, kPadHeight / 2 - 0.1f, 5));
+            image.normal[static_cast<size_t>(y) * kWidth + x] = pack(housing(mx, my, config.align) * config.brightness, alpha);
+        }
+    }
+    image.pressed = image.normal;
+    for (int i = 0; i < kPadKeys; ++i) {
+        const PadKey& key = keys[static_cast<size_t>(i)];
+        const Paint& p = paint(config.buttons[i].color);
+        const RECT r = padKeyRect(i);
+        for (int y = r.top; y < r.bottom; ++y) {
+            for (int x = r.left; x < r.right; ++x) {
+                const auto [mx, my] = position(x, y);
+                const Color ground = housing(mx, my, config.align), ink = p.darkText ? Color{20, 20, 22} : Color{244, 246, 248};
+                const RECT& s = screens[i];
+                const auto pixel = [](LONG v) { return static_cast<float>(v) / kScale; };
+                const float screen = s.right > s.left ? inside(box(pixel(x) - pixel(s.left + s.right) / 2, pixel(y) - pixel(s.top + s.bottom) / 2,
+                                                                   pixel(s.right - s.left) / 2, pixel(s.bottom - s.top) / 2, 0.9f)) : 0;
+                for (const bool pressed : {false, true}) {
+                    Color c = mix(button(key, p, pressed, mx - key.x, my - key.y, ground), ink, letters.coverage(x, y));
+                    c = mix(c, mix({8, 10, 12}, {255, 190, 70}, figures.coverage(x, y)), screen);
+                    (pressed ? image.pressed : image.normal)[static_cast<size_t>(y) * kWidth + x] = pack(c * config.brightness, 1);
+                }
+            }
+        }
+    }
+    return image;
+}
+
+bool samePadImage(const PadConfig& a, const PadConfig& b) {
+    return a.align == b.align && a.brightness == b.brightness &&
+           std::equal(a.buttons, a.buttons + kPadKeys, b.buttons,
+                      [](const PadButton& x, const PadButton& y) { return x.label == y.label && x.color == y.color; });
+}
+
+}  // namespace vra

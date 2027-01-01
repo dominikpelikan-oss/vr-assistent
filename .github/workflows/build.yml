@@ -1,0 +1,51 @@
+name: Windows-Build
+
+on:
+  push:
+  workflow_dispatch:
+
+# Ein neuer Stand ersetzt den laufenden Test des alten.
+concurrency:
+  group: bau-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bauen
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --parallel
+      - name: Kern-Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Handschuhe zeichnen
+        run: |
+          mkdir handschuhe
+          build/tests/hand_preview.exe handschuhe
+      - name: Gesamttest mit nachgebauter Brille, Sensor und iRacing
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/e2e.py build e2e-ergebnis
+      - name: Spracherkennung von Windows (hier nur Englisch vorhanden)
+        if: ${{ !cancelled() }}
+        run: build/tests/voice_check.exe . englisch
+      - name: Testbilder und Protokolle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-ergebnis
+          path: |
+            e2e-ergebnis
+            handschuhe
+      - name: Paket schnüren
+        run: cmake --install build --config Release --component paket --prefix VR-Assistent
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VR-Assistent
+          path: VR-Assistent
