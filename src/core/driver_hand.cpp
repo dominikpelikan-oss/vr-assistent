@@ -223,6 +223,7 @@ bool DriverHand::update(bool left, const Hand* measured, const WheelHold* hold, 
             m_parked = false;
             return false;
         }
+        if (m_restShape != hold->shape || m_restScale != hold->scale) m_parked = false;  // anderes Auto oder neu ausgerichtet
         if (!m_parked && m_known && !m_grip.holding() && m_lost < kPatience) return true;
         if (!m_parked) {
             // Wo sie zuletzt hielt, bleibt sie, solange die Wippe von dort zu erreichen ist.
@@ -231,6 +232,8 @@ bool DriverHand::update(bool left, const Hand* measured, const WheelHold* hold, 
             const bool stay = m_grip.holding() && length(m_grip.rest().p - reach * hold->scale) < 110 * kMm;
             const Pose at = m_grip.rest();
             m_rest = restingHand(*hold->shape, hold->scale, left, m_known ? &m_live : nullptr, stay ? &at : nullptr);
+            m_restShape = hold->shape;
+            m_restScale = hold->scale;
             m_elbow = m_rest.elbow;
             if (m_known) {
                 const float way = length(transform(hold->wheel, m_rest.palm) - m_base.palm);
@@ -243,7 +246,7 @@ bool DriverHand::update(bool left, const Hand* measured, const WheelHold* hold, 
         target = transformHand(hold->wheel, m_rest);
         aimArm(target, transform(hold->column, m_elbow), length(m_rest.elbow - m_rest.wrist));
     }
-    m_blend = std::min(m_blend + dt / m_blendSeconds, 1.0f);
+    m_blend = m_fromTurns && !hold ? 1.0f : std::min(m_blend + dt / m_blendSeconds, 1.0f);
     const Hand from = m_fromTurns && hold ? transformHand(hold->wheel, m_from) : m_from;
     m_base = m_blend < 1 ? blendHands(from, target, smooth(m_blend)) : target;
     m_base.left = left;

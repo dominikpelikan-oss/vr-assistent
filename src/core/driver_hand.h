@@ -66,6 +66,8 @@ private:
     PaddlePull m_paddle;
     Hand m_live, m_base, m_shown;  // im Raum; base: noch ohne Schaltbewegung
     Hand m_rest;                   // abgelegte Hand, im Bezugssystem des Lenkrads
+    const WheelShape* m_restShape = nullptr;  // und für welches Lenkrad sie gilt
+    float m_restScale = 0;
     Vec3 m_elbow;                  // dazu der Ellbogen, der nicht mitlenkt, im Bezugssystem der Lenksäule
     Hand m_from;                   // Beginn eines weichen Übergangs, am Lenkrad oder im Raum
     bool m_fromTurns = false;

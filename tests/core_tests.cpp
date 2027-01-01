@@ -536,6 +536,25 @@ static void testDriverHand() {
             }
         }
     }
+    // Anderes Auto oder andere Größe, während die Hand abgelegt ist: Sie greift das neue Lenkrad.
+    DriverHand swap;
+    for (const auto& [car, scale] : {std::pair{0, 1.0f}, {1, 1.0f}, {1, 1.2f}, {0, 0.8f}}) {
+        const WheelHold next{&wheelShape(car), {}, {}, scale};
+        for (int i = 0; i < 60; ++i) swap.update(false, nullptr, &next, kAll, kFrame);
+        DriverHand fresh;
+        fresh.update(false, nullptr, &next, kAll, kFrame);
+        CHECK(farthestMove(swap.shown(), fresh.shown()) < 2e-3f);
+    }
+    // Aussteigen mitten im Übergang: Es zählt sofort nur noch die Messung.
+    {
+        const Pose wheel = wheelPose(WheelPlacement{}, 0);
+        const WheelHold seat{&wheelShape(0), wheel, wheel, 1};
+        const Hand now = transformHand(wheel, test::handAtWheel(test::curled(-0.62f, -0.25f), false, 0, {}));
+        DriverHand leaving;
+        for (int i = 0; i < 60; ++i) leaving.update(false, i < 40 ? &now : nullptr, &seat, kAll, kFrame);
+        leaving.update(false, &now, &seat, kAll, kFrame);
+        CHECK(leaving.update(false, &now, nullptr, kAll, kFrame) && same(leaving.shown(), now, 1e-6f));
+    }
     DriverHand odd;
     const WheelHold hold{&wheelShape(0), {}, {}, 1};
     const Hand broken{};

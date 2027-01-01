@@ -110,6 +110,44 @@ int main(int argc, char** argv) {
         {"stulpe", bindHand(), {axisAngle(x, 1.0f), {0, 0.03f, -0.5f}}, 0.06f},
     };
     HandConfig style;
+    if (argc > 3 && std::string(argv[3]) == "film") {
+        // Kurzer Ablauf im BMW: Die rechte Hand greift zur Seite, der Sensor verliert beide, dann lenken und schalten.
+        constexpr int kRate = 25;
+        constexpr float kStep = 1.0f / kRate;
+        WheelPlacement placement;
+        placement.xMm = placement.yMm = 0;
+        placement.zMm = -500;
+        DriverHand drivers[2];
+        const auto ease = [](float from, float to, float t) {
+            const float x = clampf((t - from) / (to - from), 0, 1);
+            return x * x * (3 - 2 * x);
+        };
+        for (int n = 0; n < 7 * kRate; ++n) {
+            const float t = n * kStep, steering = 0.9f * std::sin(ease(3.0f, 5.0f, t) * 2 * kPi) * (t < 5 ? 1.0f : 0.0f);
+            const WheelHold hold{&wheelShape(0), wheelPose(placement, steering), wheelPose(placement, 0), 1};
+            if (n == 21 * kRate / 4) drivers[1].pullPaddle();                            // 5,25 s: hoch
+            if (n == 23 * kRate / 4 || n == 6 * kRate) drivers[0].pullPaddle();          // 5,75 s: zweimal herunter
+            Hand hands[2];
+            for (int side = 0; side < 2; ++side) {
+                const float away = side ? ease(0.8f, 1.3f, t) : 0, wave = 0.004f * std::sin(t * 7 + side);
+                const Hand seen = transformHand(hold.column, handAtWheel(curled(-0.62f + 0.45f * away, -0.25f + 0.2f * away), side == 0, 0,
+                                                                         Vec3{0.01f, wave, 0.015f} + Vec3{0.07f, 0.02f, 0.11f} * away));
+                drivers[side].update(side == 0, t < 1.8f ? &seen : nullptr, &hold, {true, true}, kStep);
+                hands[side] = drivers[side].shown();
+            }
+            const WheelView view{0, hold.wheel, 1, 1};
+            HoloWindow window;
+            window.pose.p = {0, 0, -0.5f};
+            window.halfSize = 0.23f;
+            char name[32];
+            std::snprintf(name, sizeof(name), "/film_%03d.bmp", n);
+            if (!renderer.render(context.Get(), hands, window, {0, 0.25f, 0}, style, 1, target.Get(), desc.Format, size, &view) ||
+                !save(device.Get(), context.Get(), target.Get(), size, folder + name)) {
+                return 3;
+            }
+        }
+        return 0;
+    }
     for (const View& v : views) {
         HoloWindow window;
         const Hand hand = transformHand(v.pose, v.hand);
