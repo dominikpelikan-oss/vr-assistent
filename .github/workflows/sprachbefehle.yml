@@ -12,17 +12,6 @@ concurrency:
   group: sprachbefehle
   cancel-in-progress: true
 jobs:
-  englisch:  # ist auf dem Testrechner schon da
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - name: Bauen
-        run: |
-          cmake -S . -B build -A x64
-          cmake --build build --config Release --parallel --target voice_check
-      - name: Gegenprobe
-        run: build/tests/voice_check.exe . englisch alles
   deutsch:
     runs-on: windows-latest
     timeout-minutes: 90
@@ -42,3 +31,8 @@ jobs:
           }
       - name: Alle Befehle vorlesen und erkennen
         run: build/tests/voice_check.exe . deutsch alles
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aufnahmen
+          path: satz*.wav

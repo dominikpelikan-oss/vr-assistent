@@ -33,7 +33,7 @@ void note(const char* what, const std::string& text) {
 namespace vra {
 
 std::vector<std::string> microphoneNames() { return {"Testmikrofon"}; }
-SpeechEngine::Problem SpeechEngine::open(const std::vector<std::string>& phrases, const std::vector<std::string>& numbers, const std::string&, LANGID, const wchar_t*, bool) {
+SpeechEngine::Problem SpeechEngine::open(const std::vector<std::string>& phrases, const std::vector<std::string>& numbers, const std::string&, LANGID, const wchar_t*) {
     m_event = g_event;
     return phrases.size() > 40 && numbers.size() > 200 ? Problem::None : Problem::Failed;
 }

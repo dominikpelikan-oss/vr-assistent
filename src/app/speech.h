@@ -33,9 +33,9 @@ class SpeechEngine {
 public:
     enum class Problem { None, NoLanguage, NoMicrophone, Failed };
     // phrases: wie VoicePhrase::text. numbers: Wörter, die für # stehen können. microphone: leer = Standard.
-    // Für Tests: file ist eine Tondatei statt des Mikrofons, newer nimmt die zweite Erkennung von Windows.
+    // file: statt des Mikrofons eine Tondatei (für Tests).
     Problem open(const std::vector<std::string>& phrases, const std::vector<std::string>& numbers, const std::string& microphone,
-                 LANGID language = kGerman, const wchar_t* file = nullptr, bool newer = false);
+                 LANGID language = kGerman, const wchar_t* file = nullptr);
     bool feed(const wchar_t* file);  // nächste Tondatei (für Tests)
     void close();
     bool listen(bool on);  // öffnet und schließt auch das Mikrofon

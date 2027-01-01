@@ -234,7 +234,8 @@ void VoiceControl::run() {
                         answered = true;
                         unsaid = worker.execute(*command, active.simulation);
                         worker.notice(VoiceNotice::Done, unsaid);
-                        report([&](VoiceStatus& s) { s.heard = event.text, s.answer = unsaid; });
+                        const auto said = std::find_if(active.phrases.begin(), active.phrases.end(), [&](const VoicePhrase& p) { return p.text == event.text && !p.of.empty(); });
+                        report([&](VoiceStatus& s) { s.heard = said == active.phrases.end() ? event.text : said->of, s.answer = unsaid; });
                         break;
                     }
                     case SpeechEvent::Kind::Closed:

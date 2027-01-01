@@ -31,6 +31,7 @@ struct VoiceCommand {
 struct VoicePhrase {
     std::string text;  // Wörter mit je einem Leerzeichen dazwischen; "#" steht für eine Zahl
     VoiceCommand command;
+    std::string of = {};  // gesetzt: text ist nur eine andere Schreibweise dieses Satzes, nach Gehör
 };
 constexpr int kVoiceLargest = 200;  // größte Zahl, die erkannt wird
 

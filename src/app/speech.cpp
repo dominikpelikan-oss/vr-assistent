@@ -7,9 +7,8 @@
 namespace vra {
 namespace {
 
-// Neuere Stimmen und Erkennungen führt Windows in eigenen Listen.
+// Neuere Stimmen führt Windows in einer eigenen Liste. Die neuere Erkennung geht mit SAPI nicht.
 constexpr const wchar_t* kNewerVoices = L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices";
-constexpr const wchar_t* kNewerRecognizers = L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Recognizers";
 
 std::vector<ComPtr<ISpObjectToken>> tokens(const wchar_t* category, const wchar_t* wanted) {
     std::vector<ComPtr<ISpObjectToken>> out;
@@ -87,9 +86,9 @@ void SpeechEngine::close() {
 }
 
 SpeechEngine::Problem SpeechEngine::open(const std::vector<std::string>& phrases, const std::vector<std::string>& numbers, const std::string& microphone,
-                                         LANGID language, const wchar_t* file, bool newer) {
+                                         LANGID language, const wchar_t* file) {
     close();
-    const ComPtr<ISpObjectToken> engine = forLanguage(newer ? kNewerRecognizers : SPCAT_RECOGNIZERS, language);
+    const ComPtr<ISpObjectToken> engine = forLanguage(SPCAT_RECOGNIZERS, language);
     if (!engine) return Problem::NoLanguage;
     const auto failed = [this](const char* where) {
         logLine("Spracherkennung: %s: 0x%08lX", where, m_error);

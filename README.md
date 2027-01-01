@@ -155,7 +155,7 @@ Alles im Reiter **Sprache**. Du hältst eine Sprechtaste, sagst den Befehl und l
 | Sonst an der Box | „Scheibe reinigen“, „keine Scheibe“, „Schnellreparatur“, „keine Schnellreparatur“, „kein Service“ |
 | Fragen | „Was ist gewählt?“, „Wie viel Sprit?“ |
 | Anzeigen in iRacing | „zeige Zeiten“, „Platz“, „Abstand“, „Sprit“, „Reifen“, „Box“, „Auto“, „Spiegel“ oder „Funk“, immer mit „zeige“ davor |
-| Buttonbox | der Name jeder Funktion, die dort liegt, auch in der Ablage: „TC plus“, „Bremse vorne“, „Pit Limiter“ |
+| Buttonbox | der Name jeder Funktion, die dort liegt, auch in der Ablage: „TC plus“, „Bremse vorne“, „Pit Limiter“ oder kurz „Limiter“ |
 | VR-Assistent | „Hände aus“, „Hände an“, „Buttonbox aus“, „Buttonbox an“ |
 
 Gut zu wissen:
@@ -163,6 +163,8 @@ Gut zu wissen:
 - Die Reifen gelten immer genau so, wie du sie nennst: „linke Reifen“ wählt die rechten ab.
 - Nach einem Boxenbefehl liest das Programm in iRacing nach, was dort wirklich gewählt ist, und nennt das.
 - Versteht es etwas nur ungefähr, tut es nichts und sagt „Nicht verstanden“.
+- Ganze Sätze versteht es besser als einzelne kurze Wörter: lieber „Scheibe reinigen“ als „Scheibe“.
+- Laute Umgebung führt zu Hörfehlern. Am besten geht es mit dem Mikrofon eines Headsets. Achte auf die Antwort, besonders bei Litern.
 - **Starter** und **Zündung** gehen mit Absicht nicht per Sprache.
 - Das Mikrofon ist nur offen, solange du die Sprechtaste hältst. Erkannt wird auf deinem Rechner, nichts geht ins Internet.
 - Nötig ist die deutsche Spracherkennung von Windows. Fehlt sie, steht das im Reiter: Windows-Einstellungen → Zeit und Sprache → Sprache und Region → Deutsch → Sprachoptionen → „Spracherkennung“ laden.

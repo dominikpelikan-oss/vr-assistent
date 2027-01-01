@@ -50,6 +50,16 @@ int numberOf(const std::string& word) {  // 0: keine Zahl
     return 0;
 }
 
+// Abkürzungen und englische Wörter, wie sie klingen. Die deutsche Erkennung liest sie sonst falsch.
+struct Sound {
+    const char* word;
+    const char* ways[2];
+};
+constexpr Sound kSounds[] = {{"tc", {"t c", "te ce"}}, {"abs", {"a b s", "a be es"}}, {"vr", {"v r", "vau er"}}, {"pit", {"pitt", "pitt"}},
+                             {"limiter", {"limitter", "limitter"}}, {"dash", {"däsch", "desch"}}, {"chat", {"tschätt", "tschett"}},
+                             {"buttonbox", {"button box", "batten box"}}, {"lichthupe", {"licht hupe", "licht hupe"}}, {"vorne", {"vorn", "vorn"}},
+                             {"wischer", {"scheibenwischer", "scheiben wischer"}}};
+
 // Fügt getrennt gehörte Zahlen zusammen: "vier und neunzig" wird zu "vierundneunzig".
 std::vector<std::string> joinNumbers(const std::vector<std::string>& in) {
     std::vector<std::string> out;
@@ -169,7 +179,8 @@ std::vector<std::string> voiceNumbers() {
 
 bool voiceTrusted(const VoiceCommand& c, float confidence) {
     const bool number = c.action == VoiceAction::Fuel || c.action == VoiceAction::FuelMore || c.action == VoiceAction::FuelLess;
-    return confidence >= (number ? 0.45f : 0.35f);
+    // Gemessen mit voice_check: Richtiges liegt meist über 0,3, Hörfehler unter 0,2, fremde Sätze bei 0.
+    return confidence >= (number ? 0.3f : 0.15f);
 }
 
 std::vector<VoicePhrase> voicePhrases(const PadConfig& pad) {
@@ -223,6 +234,16 @@ std::vector<VoicePhrase> voicePhrases(const PadConfig& pad) {
         offer(text);
         if (text == "pit limiter") {  // Englisch versteht die deutsche Erkennung schlecht
             for (const char* other : {"limiter", "boxenlimiter", "boxentempo"}) offer(other);
+        }
+    }
+    for (size_t i = 0, count = out.size(); i < count; ++i) {
+        for (int way = 0; way < 2; ++way) {
+            std::string text;
+            for (const std::string& word : words(out[i].text)) {
+                const auto sound = std::find_if(std::begin(kSounds), std::end(kSounds), [&](const Sound& s) { return word == s.word; });
+                text += (text.empty() ? "" : " ") + (sound == std::end(kSounds) ? word : sound->ways[way]);
+            }
+            if (std::none_of(out.begin(), out.end(), [&](const VoicePhrase& p) { return p.text == text; })) out.push_back({text, out[i].command, out[i].text});
         }
     }
     return out;
