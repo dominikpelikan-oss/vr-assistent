@@ -11,11 +11,13 @@
 #include <future>
 
 #include "app/menu_session.h"
+#include "app/pad_keys.h"
 #include "app/resource.h"
 #include "app/system.h"
 #include "core/grip.h"
 #include "win/hand_renderer.h"
 #include "win/pad_image.h"
+#include "win/pad_input.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -73,6 +75,12 @@ private:
     void drawSensorTab();
     void drawWheelTab();
     void drawPadTab();
+    void drawPadKeys();
+    void drawPadFunction();
+    void drawPadShelf();
+    void drawPadAlign();
+    void dragPad(int slot);
+    void catchSignal();
     bool updatePadImage();
     void drawHelpTab();
     void drawPreview(bool withWheel = false);
@@ -130,8 +138,12 @@ private:
 
     ComPtr<ID3D11ShaderResourceView> m_padViews[2];  // Bild der Buttonbox: normal, alle Tasten gedrückt
     std::optional<PadConfig> m_padDrawn;
-    int m_padKey = 7;  // im Reiter "Buttonbox" gewählte Taste
+    int m_padSlot = 7;  // im Reiter "Buttonbox" gewählte Taste oder Platz in der Ablage
     uint32_t m_padPressed = 0;
+    bool m_padFull = false;     // Hinweis: Ablage ist voll
+    bool m_padNaming = false;   // neue Funktion: Cursor ins Namensfeld setzen
+    bool m_padCatching = false; // wartet auf die Taste, die in iRacing schon belegt ist
+    PadKeys m_padKeys;
     std::vector<PadTap> m_taps;  // seit Beginn des Ausrichtens, je Taste der letzte Druck
     uint32_t m_tapsSeen = 0;
 };
@@ -144,6 +156,7 @@ App* g_app = nullptr;
 void App::changed() {
     m_menu->setConfig(m_config);
     m_leap.setMountType(m_config.mount.type);
+    m_padKeys.update(m_config.pad, m_iracing.simulation);
     m_unsaved = true;
     m_changedAt = Clock::now();
 }
@@ -178,6 +191,7 @@ void App::watch() {
     if (before && !m_iracing.simulation && m_config.wheel.outline) setOutline(false);
     if (before && !m_iracing.simulation && m_config.pad.align) setPadAlign(false);
     collectTaps();
+    m_padKeys.update(m_config.pad, m_iracing.simulation);
 
     CaptureTarget target;
     if (m_config.panel.source == PanelSource::IRacing && m_iracing.uiWindow && !IsIconic(m_iracing.uiWindow)) {
@@ -579,66 +593,240 @@ bool App::updatePadImage() {
     return true;
 }
 
-void App::drawPadTab() {
-    PadConfig& pad = m_config.pad;
-    bool c = ImGui::Checkbox("Nummernpad im Rennen als Buttonbox zeigen", &pad.enabled);
+// Macht das zuletzt gezeichnete Feld zum Ziel und zur Quelle beim Verschieben von Funktionen.
+void App::dragPad(int slot) {
+    if (ImGui::IsItemActivated()) {
+        m_padSlot = slot;
+        m_padCatching = false;
+    }
+    const PadButton& button = m_config.pad.buttons[slot];
+    if (padUsed(m_config.pad, slot) && ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
+        ImGui::SetDragDropPayload("Funktion", &slot, sizeof(slot));
+        ImGui::TextUnformatted(button.label.empty() ? "ohne Namen" : button.label.c_str());
+        ImGui::EndDragDropSource();
+    }
+    if (!ImGui::BeginDragDropTarget()) return;
+    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("Funktion")) {
+        int from = 0;
+        std::memcpy(&from, payload->Data, sizeof(from));
+        swapPad(m_config.pad, from, slot);
+        m_padSlot = slot;
+        m_padFull = false;
+        changed();
+    }
+    ImGui::EndDragDropTarget();
+}
 
-    ImGui::SeparatorText("Tasten beschriften");
-    ImGui::TextWrapped("Taste anklicken oder auf dem Nummernpad drücken, dann beschriften. Was die Taste auslöst, legst du in "
-                       "iRacing unter Options > Controls fest: dort die Funktion anklicken und die Taste drücken.");
-    ImGui::Spacing();
-    if (updatePadImage()) {
-        // Ein Druck auf dem Pad wählt die Taste aus, außer beim Schreiben einer Beschriftung.
-        const uint32_t keys = pressedPadKeys(), fresh = keys & ~m_padPressed;
-        m_padPressed = keys;
-        for (int i = 0; i < kPadKeys && fresh && !ImGui::GetIO().WantTextInput; ++i) {
-            if (fresh >> i & 1) m_padKey = i;
-        }
-        const float scale = ImGui::GetFontSize() * 17 / (kPadWidth * 1.0f);
-        const ImVec2 size{kPadWidth * scale, kPadHeight * scale}, origin = ImGui::GetCursorScreenPos();
-        ImDrawList* const paint = ImGui::GetWindowDrawList();
-        ImGui::Image(reinterpret_cast<ImTextureID>(m_padViews[0].Get()), size);
-        const float pixels = static_cast<float>(padKeyRect(kPadNumLock).right - padKeyRect(kPadNumLock).left) / kPadPitch;
-        const ImVec2 whole{kPadWidth * pixels, kPadHeight * pixels};
-        for (int i = 0; i < kPadKeys; ++i) {
-            const RECT r = padKeyRect(i);
-            const ImVec2 uv0{static_cast<float>(r.left) / whole.x, static_cast<float>(r.top) / whole.y},
-                uv1{static_cast<float>(r.right) / whole.x, static_cast<float>(r.bottom) / whole.y};
-            const ImVec2 a{origin.x + uv0.x * size.x, origin.y + uv0.y * size.y}, b{origin.x + uv1.x * size.x, origin.y + uv1.y * size.y};
-            if (keys >> i & 1) paint->AddImage(reinterpret_cast<ImTextureID>(m_padViews[1].Get()), a, b, uv0, uv1);
-            if (i == m_padKey) paint->AddRect(a, b, IM_COL32_WHITE, 6.0f, 2.0f);
-            if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseClicked(0)) m_padKey = i;
-        }
-
-        ImGui::SameLine(0, ImGui::GetFontSize());
-        ImGui::BeginGroup();
-        PadButton& button = pad.buttons[m_padKey];
-        ImGui::Text("Taste %s", padKeys()[static_cast<size_t>(m_padKey)].name);
-        char label[kPadLabelBytes + 1] = {};
-        button.label.copy(label, kPadLabelBytes);
-        ImGui::PushID(m_padKey);
-        if (ImGui::InputTextWithHint("##label", "Beschriftung", label, sizeof(label))) {
-            button.label = label;
-            c = true;
-        }
-        for (int i = 0; i < kPadColors; ++i) {
-            if (i) ImGui::SameLine();
-            const ImVec4 color = ImGui::ColorConvertU32ToFloat4(padColor(i) | 0xFF000000u);
-            if (i == button.color) ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32_WHITE);
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, i == button.color ? 2.0f : 0.0f);
-            const bool current = i == button.color;
-            if (ImGui::ColorButton(padColorName(i), color, ImGuiColorEditFlags_NoTooltip)) {
-                button.color = i;
-                c = true;
-            }
-            ImGui::PopStyleVar();
-            if (current) ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("%s", padColorName(i));
-        }
+void App::drawPadKeys() {
+    // Ein Druck auf dem Pad wählt die Taste aus, außer beim Schreiben.
+    const uint32_t keys = GetForegroundWindow() == m_window ? pressedPadKeys() : 0, fresh = keys & ~m_padPressed;
+    m_padPressed = keys;
+    for (int i = 0; i < kPadKeys && fresh && !ImGui::GetIO().WantTextInput && !m_padCatching; ++i) {
+        if (fresh >> i & 1) m_padSlot = i;
+    }
+    const float scale = ImGui::GetFontSize() * 17 / kPadWidth;
+    const ImVec2 size{kPadWidth * scale, kPadHeight * scale}, origin = ImGui::GetCursorScreenPos();
+    ImDrawList* const paint = ImGui::GetWindowDrawList();
+    paint->AddImage(reinterpret_cast<ImTextureID>(m_padViews[0].Get()), origin, {origin.x + size.x, origin.y + size.y});
+    const float pixels = static_cast<float>(padKeyRect(kPadNumLock).right - padKeyRect(kPadNumLock).left) / kPadPitch;
+    const ImVec2 whole{kPadWidth * pixels, kPadHeight * pixels};
+    for (int i = 0; i < kPadKeys; ++i) {
+        const RECT r = padKeyRect(i);
+        const ImVec2 uv0{static_cast<float>(r.left) / whole.x, static_cast<float>(r.top) / whole.y},
+            uv1{static_cast<float>(r.right) / whole.x, static_cast<float>(r.bottom) / whole.y};
+        const ImVec2 a{origin.x + uv0.x * size.x, origin.y + uv0.y * size.y}, b{origin.x + uv1.x * size.x, origin.y + uv1.y * size.y};
+        if (keys >> i & 1) paint->AddImage(reinterpret_cast<ImTextureID>(m_padViews[1].Get()), a, b, uv0, uv1);
+        ImGui::PushID(i);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::InvisibleButton("taste", {b.x - a.x, b.y - a.y});
+        if (ImGui::IsItemHovered()) paint->AddRect(a, b, IM_COL32(255, 255, 255, 90), 6.0f, 1.0f);
+        dragPad(i);
         ImGui::PopID();
-        ImGui::EndGroup();
+        if (i == m_padSlot) paint->AddRect(a, b, IM_COL32_WHITE, 6.0f, 2.0f);
+    }
+    ImGui::SetCursorScreenPos(origin);
+    ImGui::Dummy(size);
+}
+
+// Übernimmt die nächste gedrückte Taste als Signal der gewählten Funktion.
+void App::catchSignal() {
+    if (GetForegroundWindow() != m_window) return;
+    for (int key = VK_BACK; key < 0xFF; ++key) {
+        const bool modifier = (key >= VK_SHIFT && key <= VK_MENU) || (key >= VK_LSHIFT && key <= VK_RMENU) || key == VK_LWIN || key == VK_RWIN;
+        if (modifier || !(GetAsyncKeyState(key) & 0x8000)) continue;
+        if (key == VK_ESCAPE) {
+            m_padCatching = false;
+            return;
+        }
+        PadButton wanted;
+        wanted.signal = key;
+        if (padNeedsBinding(wanted) || key == VK_NUMLOCK) continue;  // die Tasten des Pads verteilt das Programm selbst
+        m_config.pad.buttons[m_padSlot].signal = key;
+        m_padCatching = false;
+        normalizePad(m_config.pad);
+        changed();
+        return;
+    }
+}
+
+static std::string keyName(int signal) {
+    const UINT code = MapVirtualKeyW(static_cast<UINT>(signal), MAPVK_VK_TO_VSC_EX);
+    wchar_t wide[32] = {};
+    char text[96] = {};
+    GetKeyNameTextW(static_cast<LONG>((code & 0xFF) << 16 | ((code >> 8) == 0xE0 ? 1 << 24 : 0)), wide, 32);
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, sizeof(text) - 1, nullptr, nullptr);
+    return text[0] ? text : std::to_string(signal);
+}
+
+void App::drawPadFunction() {
+    PadConfig& pad = m_config.pad;
+    PadButton& button = pad.buttons[m_padSlot];
+    const bool onPad = m_padSlot < kPadKeys;
+    if (onPad) {
+        ImGui::Text("Taste %s", padKeys()[static_cast<size_t>(m_padSlot)].name);
+    } else {
+        ImGui::TextUnformatted("In der Ablage");
+    }
+    ImGui::PushID(m_padSlot);
+
+    if (ImGui::Button("Funktion wählen ...")) ImGui::OpenPopup("Funktionen");
+    if (ImGui::BeginPopup("Funktionen")) {
+        const auto place = [&](const PadFunction& function) {
+            m_padFull = !placePad(pad, m_padSlot, function);
+            m_padCatching = false;
+            changed();
+        };
+        if (ImGui::MenuItem("Eigene Funktion")) {
+            std::string name = "Neu";
+            const auto taken = [&] {
+                return std::any_of(std::begin(pad.buttons), std::end(pad.buttons), [&](const PadButton& b) { return b.label == name; });
+            };
+            for (int i = 2; taken(); ++i) name = "Neu " + std::to_string(i);
+            place({"", name.c_str(), "", 0, 0, 0});
+            m_padNaming = !m_padFull;
+        }
+        const auto catalog = padCatalog();
+        for (size_t i = 0; i < catalog.size();) {
+            const std::string_view group = catalog[i].group;
+            const bool open = ImGui::BeginMenu(catalog[i].group);
+            for (; i < catalog.size() && catalog[i].group == group; ++i) {
+                if (open && ImGui::MenuItem(catalog[i].label, catalog[i].details)) place(catalog[i]);
+            }
+            if (open) ImGui::EndMenu();
+        }
+        ImGui::EndPopup();
+    }
+    if (padUsed(pad, m_padSlot)) {
+        ImGui::SameLine();
+        if (ImGui::Button("Löschen")) {
+            clearPad(pad, m_padSlot);
+            m_padFull = m_padCatching = false;
+            changed();
+        }
+    }
+    if (m_padFull) ImGui::TextColored(kWarn, "Die Ablage ist voll. Bitte erst eine Funktion löschen.");
+
+    char label[kPadLabelBytes + 1] = {};
+    button.label.copy(label, kPadLabelBytes);
+    if (m_padNaming) ImGui::SetKeyboardFocusHere();
+    m_padNaming = false;
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::InputTextWithHint("##name", "Name", label, sizeof(label), ImGuiInputTextFlags_AutoSelectAll)) {
+        button.label = label;
+        // Ein vorübergehend leeres Feld darf der Funktion ihr Signal nicht nehmen.
+        if (!button.label.empty()) normalizePad(pad);
+        changed();
+    }
+    for (int i = 0; i < kPadColors; ++i) {
+        if (i) ImGui::SameLine();
+        const ImVec4 color = ImGui::ColorConvertU32ToFloat4(padColor(i) | 0xFF000000u);
+        const bool current = i == button.color;
+        if (current) ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32_WHITE);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, current ? 2.0f : 0.0f);
+        if (ImGui::ColorButton(padColorName(i), color, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop)) {
+            button.color = i;
+            changed();
+        }
+        ImGui::PopStyleVar();
+        if (current) ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("%s", padColorName(i));
     }
 
+    // Was die Funktion bewirkt und ob in iRacing noch etwas zu tun ist.
+    if (!padUsed(pad, m_padSlot)) {
+        ImGui::TextWrapped("%s", onPad ? "Noch ohne Funktion. Wähle eine aus oder gib der Taste einen Namen." : "Dieser Platz ist frei.");
+    } else if (button.command > kPadChat) {
+        ImGui::TextWrapped("Schickt Chat-Makro %d. Den Text dafür legst du in iRacing fest.", button.command - kPadChat);
+    } else if (button.command) {
+        ImGui::TextWrapped("Wirkt sofort, sobald du im Auto sitzt. In iRacing ist nichts einzustellen.");
+    } else {
+        if (!padNeedsBinding(button)) {
+            ImGui::TextWrapped("Drückt in iRacing die Taste \"%s\".", keyName(button.signal).c_str());
+        } else if (onPad) {
+            ImGui::TextWrapped("Einmal in iRacing festlegen: Options > Controls, dort die Funktion anklicken und diese Taste drücken. "
+                               "Danach kannst du sie frei verschieben.");
+        } else {
+            ImGui::TextWrapped("Zum Benutzen auf eine Taste ziehen.");
+        }
+        if (m_padCatching) {
+            ImGui::TextColored(kWarn, "Jetzt die Taste drücken ... (Esc: abbrechen)");
+            catchSignal();
+        } else if (ImGui::Button("Vorhandene iRacing-Taste ...")) {
+            m_padCatching = true;
+        }
+        ImGui::SetItemTooltip("Ist die Funktion in iRacing schon mit einer Taste der Tastatur belegt?\nDann hier klicken und diese Taste drücken.");
+    }
+    ImGui::PopID();
+}
+
+void App::drawPadShelf() {
+    ImGui::Spacing();
+    ImGui::TextDisabled("Ablage für Funktionen ohne Taste");
+    const float gap = ImGui::GetStyle().ItemSpacing.x * 0.5f, width = (ImGui::GetContentRegionAvail().x - gap) / 2;
+    const ImVec2 size{width, ImGui::GetFrameHeight()};
+    ImDrawList* const paint = ImGui::GetWindowDrawList();
+    for (int slot = kPadKeys; slot < kPadSlots; ++slot) {
+        const PadButton& button = m_config.pad.buttons[slot];
+        if ((slot - kPadKeys) % 2) ImGui::SameLine(0, gap);
+        ImGui::PushID(slot);
+        ImGui::InvisibleButton("platz", size);
+        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        if (padUsed(m_config.pad, slot)) {
+            paint->AddRectFilled(a, b, padColor(button.color) | 0xFF000000u, 4.0f);
+            paint->PushClipRect(a, b, true);
+            paint->AddText({a.x + gap * 2, a.y + ImGui::GetStyle().FramePadding.y},
+                           padDarkText(button.color) ? IM_COL32(20, 20, 22, 255) : IM_COL32_WHITE, button.label.c_str());
+            paint->PopClipRect();
+        }
+        const bool chosen = slot == m_padSlot;
+        paint->AddRect(a, b, chosen ? IM_COL32_WHITE : IM_COL32(255, 255, 255, ImGui::IsItemHovered() ? 110 : 40), 4.0f, chosen ? 2.0f : 1.0f);
+        dragPad(slot);
+        ImGui::PopID();
+    }
+}
+
+void App::drawPadTab() {
+    if (ImGui::Checkbox("Nummernpad im Rennen als Buttonbox zeigen", &m_config.pad.enabled)) changed();
+
+    ImGui::SeparatorText("Funktionen");
+    ImGui::TextWrapped("Zum Tauschen eine Funktion mit der Maus auf eine andere Taste ziehen. Sie nimmt ihre Wirkung mit, in iRacing "
+                       "musst du nichts ändern. Für eine neue Funktion eine Taste anklicken oder auf dem Nummernpad drücken.");
+    ImGui::Spacing();
+    if (updatePadImage()) {
+        drawPadKeys();
+        ImGui::SameLine(0, ImGui::GetFontSize());
+        ImGui::BeginChild("funktion", {0, ImGui::GetItemRectSize().y});
+        drawPadFunction();
+        drawPadShelf();
+        ImGui::EndChild();
+    }
+    ImGui::TextDisabled("Getauschte und neue Funktionen wirken, solange der VR-Assistent läuft.");
+    drawPadAlign();
+}
+
+void App::drawPadAlign() {
+    PadConfig& pad = m_config.pad;
+    bool c = false;
     ImGui::SeparatorText("Ausrichten");
     ImGui::TextWrapped("Am besten im stehenden Auto in der Box, denn die Tasten wirken dabei auch in iRacing:");
     for (const char* step : {"Strg+Alt+B: Die Buttonbox bekommt einen grünen Rand.",

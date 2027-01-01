@@ -1,6 +1,10 @@
 // Prüft den plattformunabhängigen Kern (läuft unter Linux und Windows).
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <map>
+#include <set>
 #include <string>
 
 #include "core/config.h"
@@ -423,6 +427,128 @@ static void testPad() {
     CHECK(std::isfinite(odd.xMm + odd.yMm + odd.zMm + odd.tiltDeg + odd.leanDeg + odd.turnDeg));
 }
 
+static void testPadFunctions() {
+    // Nach jedem Schritt muss gelten: jede Funktion hat genau einen Weg zu iRacing, keine zwei denselben.
+    const auto valid = [](const PadConfig& pad) {
+        std::set<int> seen;
+        for (int i = 0; i < kPadSlots; ++i) {
+            const PadButton& b = pad.buttons[i];
+            const bool used = padUsed(pad, i);
+            if (b.command) {
+                if (b.signal) return false;
+            } else if (used && !b.signal) {
+                return false;
+            }
+            if (b.signal == padOwnSignal(kPadNumLock) && (i != kPadNumLock || used)) return false;
+            if (padNeedsBinding(b) && !seen.insert(b.signal).second) return false;
+        }
+        Config c;
+        c.pad = pad;
+        return Config::parse(c.serialize()).serialize() == c.serialize();
+    };
+    const auto find = [](const char* label) {
+        for (const PadFunction& f : padCatalog()) {
+            if (!std::strcmp(f.label, label)) return f;
+        }
+        CHECK(!"Funktion fehlt");
+        return padCatalog()[0];
+    };
+
+    PadConfig pad;
+    CHECK(valid(pad));
+    for (int k = 0; k < kPadKeys; ++k) CHECK(!padUsed(pad, k) && !padReplaced(pad, k));
+
+    // Auf einer leeren Taste braucht eine neue Funktion keinen Tastentausch.
+    const PadFunction tc = find("TC +"), abs = find("ABS +"), limiter = find("Pit Limiter");
+    CHECK(placePad(pad, 4, tc) && placePad(pad, 5, abs) && valid(pad));
+    CHECK(!padReplaced(pad, 4) && !padReplaced(pad, 5) && padNeedsBinding(pad.buttons[4]));
+    // Tauschen: Beide nehmen ihr Signal mit, zurück ist alles wie vorher.
+    swapPad(pad, 4, 5);
+    CHECK(valid(pad) && pad.buttons[5].label == "TC +" && pad.buttons[5].signal == padOwnSignal(4) && padReplaced(pad, 5));
+    CHECK(pad.buttons[4].signal == padOwnSignal(5) && !padReplaced(pad, 6));
+    swapPad(pad, 4, 5);
+    CHECK(valid(pad) && !padReplaced(pad, 4) && !padReplaced(pad, 5));
+    // Neue Funktion auf belegter Taste: Die alte wandert samt Signal in die Ablage und wieder zurück.
+    CHECK(placePad(pad, 4, limiter) && valid(pad));
+    CHECK(pad.buttons[kPadKeys].label == "TC +" && pad.buttons[kPadKeys].signal == padOwnSignal(4));
+    CHECK(pad.buttons[4].signal != padOwnSignal(4) && padNeedsBinding(pad.buttons[4]));
+    const int limiterSignal = pad.buttons[4].signal;
+    CHECK(placePad(pad, 4, tc) && valid(pad) && !padReplaced(pad, 4));
+    CHECK(pad.buttons[kPadKeys].label == "Pit Limiter" && pad.buttons[kPadKeys].signal == limiterSignal);
+    // Werkstaste und Befehl
+    CHECK(placePad(pad, 8, find("Abstand")) && pad.buttons[8].signal == 0x72 && !padNeedsBinding(pad.buttons[8]));
+    CHECK(placePad(pad, 9, find("Alle Reifen")) && padReplaced(pad, 9) && !padNeedsBinding(pad.buttons[9]) && valid(pad));
+    // Löschen gibt die Taste wieder frei.
+    clearPad(pad, 8);
+    clearPad(pad, 9);
+    CHECK(valid(pad) && !padUsed(pad, 8) && !padReplaced(pad, 8) && !padReplaced(pad, 9));
+    // Die Num-Taste schaltet die Lampe nur, solange keine Funktion auf ihr liegt.
+    swapPad(pad, 5, kPadNumLock);
+    CHECK(valid(pad) && pad.buttons[kPadNumLock].signal == padOwnSignal(5) && pad.buttons[5].signal == 0);
+    swapPad(pad, 5, kPadNumLock);
+    CHECK(valid(pad) && !padReplaced(pad, 5) && !padReplaced(pad, kPadNumLock));
+    // Einstellungen aus 0.4.0 kennen noch keine Signale.
+    const Config old = Config::parse("pad_7_label = Licht\npad_7_color = 2\n");
+    CHECK(old.pad.buttons[7].label == "Licht" && !padReplaced(old.pad, 7) && valid(old.pad));
+
+    // Alles voll: Jede Funktion behält ihren Weg, und die nächste wird abgelehnt statt verdrängt.
+    PadConfig full;
+    std::vector<std::string> names;
+    for (int i = 0; i < kPadSlots; ++i) names.push_back("F" + std::to_string(i));
+    for (int i = 0; i < kPadSlots; ++i) {
+        CHECK(placePad(full, i % kPadKeys, {"", names[static_cast<size_t>(i)].c_str(), "", 0, 0, 0}) && valid(full));
+    }
+    const std::string before = [&] { Config c; c.pad = full; return c.serialize(); }();
+    CHECK(!placePad(full, 3, limiter));
+    CHECK(before == [&] { Config c; c.pad = full; return c.serialize(); }());
+
+    // Zufällige Bedienung: Tauschen allein ändert nie, was eine Funktion an iRacing schickt.
+    std::srand(7);
+    PadConfig random;
+    for (int step = 0; step < 4000; ++step) {
+        const int a = std::rand() % kPadSlots, b = std::rand() % kPadSlots, action = std::rand() % 10;
+        std::map<std::string, int> signals;
+        for (const PadButton& x : random.buttons) if (!x.label.empty()) signals[x.label] = x.signal;
+        if (action < 6) {
+            swapPad(random, a, b);
+        } else if (action < 9) {
+            placePad(random, a, padCatalog()[static_cast<size_t>(std::rand()) % padCatalog().size()]);
+        } else {
+            signals.erase(random.buttons[a].label);
+            clearPad(random, a);
+        }
+        bool kept = valid(random);
+        for (const auto& [label, signal] : signals) {
+            kept = kept && std::any_of(std::begin(random.buttons), std::end(random.buttons),
+                                       [&](const PadButton& x) { return x.label == label && x.signal == signal; });
+        }
+        CHECK(kept);
+        if (!kept) break;
+    }
+    std::set<std::string> labels;
+    for (const PadFunction& f : padCatalog()) CHECK(labels.insert(f.label).second && std::strlen(f.label) <= kPadLabelBytes);
+
+    // Befehle hängen vom gegenwärtigen Boxenauftrag ab, den die Telemetrie meldet.
+    const auto memory = test::telemetry("bmwm4gt3", 0, true, 0x10 | 0x05, 42.4f);
+    const PitState pit = readPitState(memory, readTelemetryLayout(memory));
+    CHECK(pit.services == 0x15 && near(pit.fuelLiters, 42.4f, 1e-4f));
+    const auto text = [](int command, const PitState& state) {
+        std::string out;
+        for (const SimMessage& m : padMessages(command, state)) {
+            out += std::to_string(m.type) + "/" + std::to_string(m.mode) + "/" + std::to_string(m.value) + " ";
+        }
+        return out;
+    };
+    CHECK(text(kPadFuel, pit) == "9/11/0 " && text(kPadFuel, {}) == "9/2/0 ");
+    CHECK(text(kPadFuelMore, pit) == "9/2/47 " && text(kPadFuelLess, {}) == "9/2/1 ");
+    CHECK(text(kPadTires, pit) == "9/3/0 9/4/0 9/5/0 9/6/0 " && text(kPadTires, {0x0F, 0}) == "9/7/0 ");
+    CHECK(text(kPadTiresLeft, pit) == "9/7/0 " && text(kPadTiresLeft, {0x0F, 0}) == "9/7/0 9/4/0 9/6/0 ");
+    CHECK(text(kPadTiresRight, pit) == "9/4/0 9/6/0 " && text(kPadClearPit, pit) == "9/0/0 ");
+    CHECK(text(kPadWindshield, {0x20, 0}) == "9/9/0 " && text(kPadFastRepair, {}) == "9/8/0 ");
+    CHECK(text(kPadChat + 15, {}) == "8/0/15 " && text(0, pit).empty() && text(99, pit).empty());
+    CHECK(readPitState({}, {}).services == 0);
+}
+
 int main() {
     testMath();
     testConfig();
@@ -434,6 +560,7 @@ int main() {
     testWheel();
     testGrip();
     testPad();
+    testPadFunctions();
     std::printf(g_failed ? "%d Prüfungen fehlgeschlagen\n" : "Alle Kern-Tests bestanden\n", g_failed);
     return g_failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

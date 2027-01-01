@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include "core/telemetry.h"
 #include "test_hands.h"
@@ -34,6 +36,33 @@ static int g_failures = 0;
         }                                                                           \
     } while (0)
 
+// Hört wie ein Spiel auf Tastatur und Befehle. Tasten kommen auf zwei Wegen an: als Nachricht an das
+// Fenster und als Rohdaten (raw input); ersetzte Tasten dürfen auf keinem davon durchrutschen.
+static std::string g_messages, g_raw, g_commands;
+static UINT g_broadcast = 0;
+
+static LRESULT CALLBACK listen(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    const auto note = [](std::string& log, UINT key, bool down) { log += " " + std::to_string(key) + (down ? "" : "-"); };
+    if (message == WM_KEYDOWN || message == WM_KEYUP) {
+        if (message == WM_KEYUP || !(lparam & 1 << 30)) note(g_messages, static_cast<UINT>(wparam), message == WM_KEYDOWN);
+    } else if (message == WM_INPUT) {
+        RAWINPUT input{};
+        UINT size = sizeof(input);
+        if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
+            input.header.dwType == RIM_TYPEKEYBOARD) {
+            note(g_raw, input.data.keyboard.VKey, !(input.data.keyboard.Flags & RI_KEY_BREAK));
+        }
+    } else if (message == g_broadcast && g_broadcast) {
+        g_commands += " " + std::to_string(LOWORD(wparam)) + "/" + std::to_string(HIWORD(wparam)) + "/" + std::to_string(LOWORD(lparam));
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+static void press(const char* key, bool down) {
+    const BYTE code = static_cast<BYTE>(std::atoi(key));
+    keybd_event(code, static_cast<BYTE>(MapVirtualKeyW(code, MAPVK_VK_TO_VSC)), down ? 0 : KEYEVENTF_KEYUP, 0);
+}
+
 int main(int argc, char** argv) {
     const int frames = argc > 1 ? std::atoi(argv[1]) : 90;
     if (argc > 2) g_out = std::fopen(argv[2], "w");
@@ -44,12 +73,29 @@ int main(int argc, char** argv) {
 
     // Telemetrie wie iRacing: Auto aus SIM_CAR, Lenkrad etwas nach links gedreht.
     if (const char* car = std::getenv("SIM_CAR")) {
-        const std::vector<uint8_t> data = test::telemetry(car, 0.2f, true);
+        const std::vector<uint8_t> data = test::telemetry(car, 0.2f, true, 0x10, 40);  // Tanken ist angewählt
         const HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
                                                   static_cast<DWORD>(data.size()), kTelemetryMapping);
         void* view = mapping ? MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 0) : nullptr;
         EXPECT(view, "Telemetrie");
         if (view) std::memcpy(view, data.data(), data.size());
+    }
+
+    // SIM_KEYS: Fenster im Vordergrund; ab Bild 60 diese Tasten nacheinander je 8 Bilder lang drücken.
+    std::vector<std::string> keys;
+    HWND window = nullptr;
+    if (const char* list = std::getenv("SIM_KEYS")) {
+        for (const char* at = list; at; at = std::strchr(at, ',')) keys.emplace_back(*at == ',' ? ++at : at);
+        WNDCLASSW type{};
+        type.lpfnWndProc = listen;
+        type.hInstance = GetModuleHandleW(nullptr);
+        type.lpszClassName = L"iRacingAttrappe";
+        RegisterClassW(&type);
+        g_broadcast = RegisterWindowMessageW(L"IRSDK_BROADCASTMSG");
+        window = CreateWindowW(type.lpszClassName, L"iRacing-Attrappe", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, nullptr,
+                               nullptr, type.hInstance, nullptr);
+        const RAWINPUTDEVICE keyboard{1, 6, 0, window};
+        EXPECT(window && RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard)), "Fenster");
     }
 
     const char* extensions[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
@@ -139,9 +185,24 @@ int main(int argc, char** argv) {
             REQUIRE_XR(api.BeginFrame(session, nullptr));
 
             // SIM_KEY: diese Taste abwechselnd 20 Bilder lang halten und loslassen.
-            if (const char* key = std::getenv("SIM_KEY"); key && submitted % 20 == 0) {
-                keybd_event(static_cast<BYTE>(std::atoi(key)), 0, submitted % 40 ? KEYEVENTF_KEYUP : 0, 0);
+            if (const char* key = std::getenv("SIM_KEY"); key && submitted % 20 == 0) press(key, submitted % 40 == 0);
+            if (const size_t turn = static_cast<size_t>(std::max(submitted - 60, 0)) / 16; submitted >= 60 && turn < keys.size()) {
+                if (submitted == 60) {
+                    EXPECT(GetForegroundWindow() == window && GetFocus() == window, "Fenster ist nicht im Vordergrund");
+                    g_messages.clear();
+                    g_raw.clear();
+                }
+                if (submitted % 16 == 60 % 16) press(keys[turn].c_str(), true);
+                if (submitted % 16 == (60 + 8) % 16) press(keys[turn].c_str(), false);
             }
+            if (window && submitted == 40) {
+                // Ein Programm darf nur nach vorne, wenn es zuletzt eine Eingabe hatte.
+                keybd_event(VK_MENU, 0, 0, 0);
+                SetForegroundWindow(window);
+                keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+                SetFocus(window);
+            }
+            for (MSG msg; PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE);) DispatchMessageW(&msg);
 
             XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
             locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -205,6 +266,9 @@ int main(int argc, char** argv) {
             if (++submitted == frames) REQUIRE_XR(api.RequestExitSession(session));
         }
         std::fprintf(g_out, "Bilder: %d\n", submitted);
+        if (!keys.empty()) {
+            std::fprintf(g_out, "Nachrichten:%s\nRohdaten:%s\nBefehle:%s\n", g_messages.c_str(), g_raw.c_str(), g_commands.c_str());
+        }
     }
     api.DestroySpace(space);
     EXPECT(XR_SUCCEEDED(api.DestroySession(session)), "xrDestroySession");

@@ -45,6 +45,11 @@ def run(exe, *args, timeout=60, **env):
     return start(exe, *args, **env).wait(timeout)
 
 
+def stop(process, exe):
+    subprocess.run([*([wine] if wine else []), "taskkill", "/f", "/im", exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process.wait(15)
+
+
 def reg(*args):
     command = ([wine] if wine else []) + ["reg", *args]
     return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
@@ -145,6 +150,37 @@ loose, held = (pixel_share(shot, lambda r, g, b: g > 150 and r < 110 and b < 140
 check(loose < 0.00002 and held > 0.0002, f"Gedrückte Taste leuchtet ({loose:.3%} des Bildes vorher, {held:.3%} gedrückt)")
 check(code == 0 and bad == 0, "auch damit keine Fehler")
 
+print("Getauschte und neue Funktionen")
+# 4 und 5 getauscht, auf 8 die Werkstaste F3, auf 1 ein Boxenbefehl, 2 wie aufgedruckt.
+(app_data / "config.ini").write_text(config + """pad_enabled = 1
+pad_size_percent = 200
+pad_4_label = ABS
+pad_4_signal = 101
+pad_5_label = TC
+pad_5_color = 2
+pad_5_signal = 100
+pad_8_label = Abstand
+pad_8_signal = 114
+pad_1_label = Reifen links
+pad_1_command = 5
+pad_2_label = Licht
+""")
+app = start(build / "bin" / "VR-Assistent.exe", "--tray", MOCK_NAME="tausch_app")
+check(wait_for(lambda: "gestartet" in read(app_data / "app.log"), 20), "Programm läuft im Infobereich")
+code, text, frames, hands, bad = simulate("tausch", frames=150, shots="50,64", SIM_LOADING_MS="4000", SIM_CAR="bmwm4gt3",
+                                          SIM_KEYS="101,100,104,97,98")
+received = dict(line.split(":", 1) for line in text.splitlines() if ":" in line)
+print("          gedrückt: 5 4 8 1 2, angekommen:", received)
+wanted = "100 100- 101 101- 114 114- 98 98-"
+check(received.get("Nachrichten", "").split() == wanted.split(), "iRacing bekommt die Tasten der getauschten Funktionen")
+if not wine:  # Wine reicht Rohdaten weiter, bevor ein Programm die Taste ersetzen kann
+    check(received.get("Rohdaten", "").split() == wanted.split(), "auch in den Rohdaten der Tastatur")
+check(received.get("Befehle", "").split() == ["9/3/0", "9/5/0"], "Boxenbefehl wählt die linken Reifen an")
+loose, held = (pixel_share(out / f"tausch_{n}.bmp", lambda r, g, b: g > 150 and r < 110 and b < 140) for n in (50, 64))
+check(loose < 0.00002 and held > 0.0002, f"die wirklich gedrückte Taste leuchtet ({loose:.3%} des Bildes vorher, {held:.3%} gedrückt)")
+check(code == 0 and bad == 0, "auch damit keine Fehler")
+stop(app, "VR-Assistent.exe")
+
 (app_data / "config.ini").write_text(config.replace("sensor_position = 1", "sensor_position = 0"))
 
 print("Laufzeit lehnt die Hand-Ebenen ab")
@@ -190,9 +226,8 @@ sessions = [tuple(map(int, m)) for m in re.findall(r"ENDE: (\d+) Bilder, davon (
 check(len(sessions) >= 1 and sessions[0][0] >= 90 and "VERSTOSS" not in log and all(s[2] == 0 for s in sessions),
       f"keine Regelverstöße gegen OpenXR im Menü (abgeschlossene Sitzungen: {sessions})")
 print(*("          " + l for l in log.splitlines() if "VERSTOSS" in l), sep="\n")
-for process, exe in ((app, "VR-Assistent.exe"), (ui, "iRacingUI.exe")):
-    subprocess.run([*([wine] if wine else []), "taskkill", "/f", "/im", exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    process.wait(15)
+stop(app, "VR-Assistent.exe")
+stop(ui, "iRacingUI.exe")
 
 print("Layer entfernen")
 check(run(build / "bin" / "VR-Assistent.exe", "--uninstall-layer") == 0, "Entfernen meldet Erfolg")

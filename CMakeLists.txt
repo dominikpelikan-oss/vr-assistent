@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(VrAssistent VERSION 0.4.0 LANGUAGES C CXX)
+project(VrAssistent VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -77,6 +77,7 @@ add_library(vrwin STATIC
     src/win/hand_renderer.cpp
     src/win/leap_source.cpp
     src/win/pad_image.cpp
+    src/win/pad_input.cpp
     src/win/pad_overlay.cpp
     src/win/telemetry_source.cpp
     src/win/xr_api.cpp)
@@ -104,6 +105,7 @@ add_executable(app WIN32
     src/app/capture.cpp
     src/app/main.cpp
     src/app/menu_session.cpp
+    src/app/pad_keys.cpp
     src/app/scene_renderer.cpp
     src/app/system.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/glove.rc

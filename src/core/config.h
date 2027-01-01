@@ -50,6 +50,8 @@ struct WheelConfig {
 };
 
 constexpr int kPadKeys = 17;
+constexpr int kPadShelf = 10;  // Ablage für Funktionen ohne Taste
+constexpr int kPadSlots = kPadKeys + kPadShelf;
 constexpr int kPadColors = 7;  // siehe pad_image.cpp
 constexpr int kPadLabelBytes = 40;
 
@@ -59,18 +61,24 @@ struct PadPlacement : Placement {
     float turnDeg = 0;  // in der eigenen Fläche gedreht, positiv = gegen den Uhrzeigersinn
 };
 
+// Eine Funktion der Buttonbox. Beim Umlegen auf eine andere Taste nimmt sie ihr Signal mit, deshalb
+// muss in iRacing nichts neu belegt werden.
 struct PadButton {
     std::string label;  // UTF-8, leer = Name der Taste
     int color = 0;
+    int signal = 0;   // Windows-Tastencode, den iRacing bekommt; 0 = keiner
+    int command = 0;  // oder ein Befehl an iRacing, siehe pad.h; 0 = keiner
 };
 
-// Externes Nummernpad als Buttonbox. Reihenfolge der Tasten: 0 bis 9, Komma, Enter, +, -, *, /, Num.
+// Externes Nummernpad als Buttonbox. Reihenfolge der Tasten: 0 bis 9, Komma, Enter, +, -, *, /, Num,
+// danach die Ablage.
 struct PadConfig {
+    PadConfig();
     bool enabled = false;
     bool align = false;  // Ausrichten: Jeder Druck auf eine Taste rückt das Pad unter den Finger
     PadPlacement place;
     float brightness = 1;
-    PadButton buttons[kPadKeys];
+    PadButton buttons[kPadSlots];
 };
 
 struct PanelConfig {

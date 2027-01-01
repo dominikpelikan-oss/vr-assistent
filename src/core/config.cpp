@@ -5,6 +5,8 @@
 #include <sstream>
 #include <type_traits>
 
+#include "core/pad.h"
+
 namespace vra {
 namespace {
 
@@ -72,10 +74,12 @@ void visit(Config& c, Visitor&& v) {
     v("pad_brightness", c.pad.brightness, 0.1f, 1.5f);
     const char* const padNames[kPadKeys] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "comma", "enter",
                                             "plus", "minus", "times", "divide", "numlock"};
-    for (int i = 0; i < kPadKeys; ++i) {
-        const std::string name = std::string("pad_") + padNames[i];
+    for (int i = 0; i < kPadSlots; ++i) {
+        const std::string name = "pad_" + (i < kPadKeys ? padNames[i] : "shelf" + std::to_string(i - kPadKeys + 1));
         v((name + "_label").c_str(), c.pad.buttons[i].label);
         v((name + "_color").c_str(), c.pad.buttons[i].color, 0, kPadColors - 1);
+        v((name + "_signal").c_str(), c.pad.buttons[i].signal, 0, 254);
+        v((name + "_command").c_str(), c.pad.buttons[i].command, 0, int{kPadCommandMax});
     }
 
     v("menu_automatic", c.panel.automatic);
@@ -151,6 +155,7 @@ Config Config::parse(const std::string& text) {
         const std::string value = trim(line.substr(eq + 1));
         visit(c, Reader{key, value});
     }
+    normalizePad(c.pad);
     return c;
 }
 

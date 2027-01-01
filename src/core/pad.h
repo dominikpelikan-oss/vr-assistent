@@ -5,6 +5,7 @@
 #pragma once
 
 #include <span>
+#include <vector>
 
 #include "core/config.h"
 #include "core/math.h"
@@ -36,5 +37,55 @@ struct PadTap {
 // Legt das Pad so, dass die Tasten unter den Fingerspitzen liegen. Ein Druck verschiebt es nur,
 // mehrere verteilte Tasten richten es auch aus.
 PadPlacement fitPad(const PadPlacement& current, std::span<const PadTap> taps);
+
+// ---------------------------------------------------------------------------------------------
+// Funktionen auf den Tasten
+//
+// Jede Funktion hat ein Signal: die Taste, die iRacing dafür bekommt. Anfangs ist das die eigene
+// Taste. Liegt eine Funktion woanders, tauscht das Programm im Rennen die Tasten (app/pad_keys.h).
+
+// Befehle über die offizielle Schnittstelle von iRacing. Die Zahlen stehen in der config.ini.
+enum PadCommand : int {
+    kPadNoCommand = 0,
+    kPadFuel, kPadFuelMore, kPadFuelLess,                 // Tanken an/aus, 5 Liter mehr, weniger
+    kPadTires, kPadTiresLeft, kPadTiresRight,             // Reifenwechsel an/aus
+    kPadWindshield, kPadFastRepair, kPadClearPit,         // Scheibe, Schnellreparatur, alles abwählen
+    kPadChat = 20,                                        // kPadChat + 1 bis 15: Chat-Makro
+    kPadCommandMax = kPadChat + 15,
+};
+// Nachricht an iRacing (irsdk_BroadcastMsg): Art, Unterbefehl, Wert.
+struct SimMessage {
+    int type, mode, value;
+};
+// Was ein Befehl beim gegenwärtigen Boxenauftrag bedeutet.
+struct PitState;
+std::vector<SimMessage> padMessages(int command, const PitState& pit);
+
+// Fertige Funktionen zur Auswahl.
+struct PadFunction {
+    const char* group;
+    const char* label;    // kurz genug für eine Taste
+    const char* details;  // Name in iRacing oder Erklärung
+    int color, signal, command;
+};
+std::span<const PadFunction> padCatalog();
+
+// Trägt der Platz eine Funktion?
+bool padUsed(const PadConfig& pad, int slot);
+// Muss das Programm diese Taste im Rennen ersetzen?
+bool padReplaced(const PadConfig& pad, int key);
+// Hat die Funktion ein eigenes Signal, das in iRacing einmal festgelegt werden muss?
+bool padNeedsBinding(const PadButton& button);
+
+// Stellt sicher, dass keine zwei Funktionen dasselbe Signal haben und jede eines bekommt.
+void normalizePad(PadConfig& pad);
+void swapPad(PadConfig& pad, int a, int b);
+// Legt eine Funktion auf einen Platz. Was dort war, kommt in die Ablage; ist sie voll: false.
+// Gibt es die Funktion schon, wird sie dorthin getauscht.
+bool placePad(PadConfig& pad, int slot, const PadFunction& function);
+void clearPad(PadConfig& pad, int slot);
+
+// Windows-Tastencode der echten Taste (bei eingeschalteter Num-Lampe).
+int padOwnSignal(int key);
 
 }  // namespace vra

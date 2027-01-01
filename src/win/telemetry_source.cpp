@@ -28,4 +28,9 @@ CarState TelemetrySource::read() {
     return readCarState(m_memory, m_layout);
 }
 
+PitState TelemetrySource::readPit() {
+    const std::lock_guard lock(m_mutex);
+    return readPitState(m_memory, m_layout);
+}
+
 }  // namespace vra

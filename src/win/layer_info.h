@@ -36,7 +36,8 @@ struct LayerStatus {
     volatile int32_t car;        // siehe wheel.h, -1: Lenkrad unbekannt oder nicht im Auto
     volatile uint32_t tapCount;  // bisherige Drücke; Nummer n steht in taps[n % kLayerTaps]
     LayerTap taps[kLayerTaps];
+    volatile uint32_t padPressed;  // vom Programm: gedrückte Tasten, die es ersetzt, ein Bit je Taste
 };
-constexpr uint32_t kLayerStatusVersion = 3;
+constexpr uint32_t kLayerStatusVersion = 4;
 
 }  // namespace vra

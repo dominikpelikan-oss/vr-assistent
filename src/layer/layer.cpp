@@ -18,6 +18,7 @@
 
 #include "win/hand_overlay.h"
 #include "win/layer_info.h"
+#include "win/pad_input.h"
 #include "win/pad_overlay.h"
 #include "win/telemetry_source.h"
 
@@ -162,7 +163,9 @@ private:
         }
         // Das Pad kommt zuerst, damit die Hände davor zu sehen sind.
         const Pose game = config.pad.enabled ? m_overlay.gamePose(info.displayTime, wheel.space) : Pose{};
-        const uint32_t keys = config.pad.enabled ? pressedPadKeys() : 0;
+        const uint32_t keys = !config.pad.enabled ? 0
+                              : config.pad.align ? pressedPadKeys()
+                                                 : pressedPadKeys(config.pad, g_status ? g_status->padPressed : 0);
         if (config.pad.enabled) {
             m_pad.render(next(), m_session, m_device.Get(), m_context.Get(), m_overlay.space(), game * padPose(config.pad.place),
                          config.pad.place.sizePercent * 0.01f, padImage, keys, m_quads);
@@ -301,6 +304,7 @@ void openStatus() {
     g_status->visibleHands = 0;
     g_status->car = -1;
     g_status->tapCount = 0;
+    g_status->padPressed = 0;
     publish(LayerState::Loaded);
 }
 

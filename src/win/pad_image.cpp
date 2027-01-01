@@ -136,6 +136,7 @@ uint32_t pack(Color c, float alpha) {
 
 uint32_t padColor(int color) { return pack(paint(color).color, 1) & 0xFFFFFF; }
 const char* padColorName(int color) { return paint(color).name; }
+bool padDarkText(int color) { return paint(color).darkText; }
 
 RECT padKeyRect(int index) {
     const PadKey& k = padKeys()[static_cast<size_t>(index)];
@@ -198,25 +199,8 @@ PadImage drawPad(const PadConfig& config) {
 
 bool samePadImage(const PadConfig& a, const PadConfig& b) {
     return a.align == b.align && a.brightness == b.brightness &&
-           std::equal(std::begin(a.buttons), std::end(a.buttons), std::begin(b.buttons),
+           std::equal(a.buttons, a.buttons + kPadKeys, b.buttons,
                       [](const PadButton& x, const PadButton& y) { return x.label == y.label && x.color == y.color; });
-}
-
-uint32_t pressedPadKeys() {
-    // Ohne Num melden die Tasten sich als Pfeile, Pos1 und so weiter.
-    static constexpr int kDigits[kPadKeys] = {VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5,
-                                              VK_NUMPAD6, VK_NUMPAD7, VK_NUMPAD8, VK_NUMPAD9, VK_DECIMAL, VK_RETURN,
-                                              VK_ADD, VK_SUBTRACT, VK_MULTIPLY, VK_DIVIDE, VK_NUMLOCK};
-    static constexpr int kArrows[kPadComma + 1] = {VK_INSERT, VK_END, VK_DOWN, VK_NEXT, VK_LEFT, VK_CLEAR,
-                                                   VK_RIGHT, VK_HOME, VK_UP, VK_PRIOR, VK_DELETE};
-    const bool numLock = GetKeyState(VK_NUMLOCK) & 1;
-    uint32_t mask = 0;
-    for (int i = 0; i < kPadKeys; ++i) {
-        bool down = GetAsyncKeyState(kDigits[i]) & 0x8000;
-        if (!numLock && i <= kPadComma) down = down || (GetAsyncKeyState(kArrows[i]) & 0x8000);
-        if (down) mask |= 1u << i;
-    }
-    return mask;
 }
 
 }  // namespace vra

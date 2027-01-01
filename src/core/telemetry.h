@@ -12,7 +12,7 @@ constexpr wchar_t kTelemetryMapping[] = L"Local\\IRSDKMemMapFileName";
 // Wo die gesuchten Werte stehen. Ändert sich selten und wird abseits des Bildtakts bestimmt.
 struct TelemetryLayout {
     int car = -1;  // siehe wheel.h, -1: unbekannt
-    int32_t steering = -1, onTrack = -1;  // Lage innerhalb eines Datensatzes
+    int32_t steering = -1, onTrack = -1, pitServices = -1, pitFuel = -1;  // Lage innerhalb eines Datensatzes
 };
 TelemetryLayout readTelemetryLayout(std::span<const uint8_t> memory);
 
@@ -22,5 +22,12 @@ struct CarState {
     float steering = 0;    // Radiant, links positiv
 };
 CarState readCarState(std::span<const uint8_t> memory, const TelemetryLayout& layout);
+
+// Was beim nächsten Boxenstopp gemacht wird.
+struct PitState {
+    int32_t services = 0;  // irsdk_PitSvFlags
+    float fuelLiters = 0;
+};
+PitState readPitState(std::span<const uint8_t> memory, const TelemetryLayout& layout);
 
 }  // namespace vra

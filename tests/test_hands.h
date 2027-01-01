@@ -50,18 +50,18 @@ inline Hand handAtWheel(const Hand& right, bool left, int car, Vec3 error) {
 }
 
 // Speicherabbild, wie iRacing es bereitstellt: zwei Datensätze, der zweite ist der neuere.
-inline std::vector<uint8_t> telemetry(const std::string& carPath, float steering, bool onTrack) {
+inline std::vector<uint8_t> telemetry(const std::string& carPath, float steering, bool onTrack, int32_t services = 0, float fuel = 0) {
     const std::string info =
         "---\nWeekendInfo:\n TrackName: test\nDriverInfo:\n DriverCarIdx: 12\n DriverHeadPosX: 0.0\n Drivers:\n"
         " - CarIdx: 1\n   UserName: A\n   CarPath: mx5 mx52016\n"
         " - CarIdx: 12\n   UserName: B\n   CarPath: " + carPath + "\n   CarClassID: 1\n"
         " - CarIdx: 120\n   UserName: C\n   CarPath: formulavee\n...\n";
-    constexpr int kVariables = 144 * 3;
-    constexpr int kHeader = 112, kBuffer = 16;
+    constexpr int kVariables = 144 * 5;
+    constexpr int kHeader = 112, kBuffer = 24;
     const int infoAt = kHeader + kVariables, buffers = infoAt + 4096;
     std::vector<uint8_t> memory(static_cast<size_t>(buffers) + 2 * kBuffer);
     const auto put = [&memory](int at, auto value) { std::memcpy(memory.data() + at, &value, sizeof(value)); };
-    const int32_t header[] = {2, 1, 60, 1, 4096, infoAt, 3, kHeader, 2, kBuffer, 0, 0, 700, buffers, 0, 0, 701, buffers + kBuffer};
+    const int32_t header[] = {2, 1, 60, 1, 4096, infoAt, 5, kHeader, 2, kBuffer, 0, 0, 700, buffers, 0, 0, 701, buffers + kBuffer};
     std::memcpy(memory.data(), header, sizeof(header));
     std::memcpy(memory.data() + infoAt, info.data(), info.size());
     const auto variable = [&](int index, int32_t type, int32_t offset, const char* name) {
@@ -74,9 +74,13 @@ inline std::vector<uint8_t> telemetry(const std::string& carPath, float steering
     variable(0, 1, 0, "IsOnTrack");
     variable(1, 1, 1, "IsOnTrackCar");
     variable(2, 4, 8, "SteeringWheelAngle");
+    variable(3, 3, 12, "PitSvFlags");
+    variable(4, 4, 16, "PitSvFuel");
     put(buffers + 8, 99.0f);  // veralteter Datensatz
     put(buffers + kBuffer, static_cast<uint8_t>(onTrack));
     put(buffers + kBuffer + 8, steering);
+    put(buffers + kBuffer + 12, services);
+    put(buffers + kBuffer + 16, fuel);
     return memory;
 }
 

@@ -25,8 +25,6 @@ RECT padKeyRect(int key);
 // Grundfarbe für Oberflächen, 0xBBGGRR.
 uint32_t padColor(int color);
 const char* padColorName(int color);
-
-// Gerade gedrückte Tasten des Nummernpads, ein Bit je Taste. Fragt nur diese Tasten ab.
-uint32_t pressedPadKeys();
+bool padDarkText(int color);
 
 }  // namespace vra
