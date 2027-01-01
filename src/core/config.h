@@ -22,7 +22,7 @@ struct MountConfig {
 struct HandConfig {
     bool enabled = true;
     HandMode mode = HandMode::Stereo;
-    int resolution = 1024;  // Pixel je Hand und Auge
+    int resolution = 1536;  // Pixel je Hand und Auge
     float opacity = 1.0f;
     float brightness = 1.0f;
     float color[3] = {0.05f, 0.45f, 0.95f};  // Akzentfarbe der Handschuhe (sRGB)

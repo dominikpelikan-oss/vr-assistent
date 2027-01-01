@@ -6,7 +6,7 @@ namespace {
 constexpr float kNear = 0.03f;
 constexpr float kFar = 3.0f;
 constexpr float kPointMargin = 0.014f;  // Fingerdicke rund um die Gelenkpunkte
-constexpr float kCuffLength = 0.085f;
+constexpr float kCuffLength = 0.055f;   // mit 35 mm Rand reicht das bis zum ausgeblendeten Ärmel
 
 template <class Fn>
 void forEachPoint(const Hand& hand, Fn&& fn) {
@@ -65,20 +65,34 @@ bool HoloWindow::update(const Hand& hand, const Vec3 (&eyes)[2]) {
     });
     const Vec3 mid = lerp(eyes[0], eyes[1], 0.5f);
     pose.p = lerp(lo, hi, 0.5f);
-    const Vec3 z = normalizeOr(mid - pose.p, {0, 0, 1});
-    const Vec3 x = normalizeOr(cross({0, 1, 0}, z), {1, 0, 0});
-    pose.q = fromAxes(x, cross(z, x), z);
+    // Erst grob ausrichten, dann auf das verschieben, was die Augen wirklich sehen. So füllt die
+    // Hand das Bild gut aus, und jeder Bildpunkt zeigt mehr Einzelheiten.
+    for (int pass = 0; pass < 3; ++pass) {
+        const Vec3 z = normalizeOr(mid - pose.p, {0, 0, 1});
+        const Vec3 x = normalizeOr(cross({0, 1, 0}, z), {1, 0, 0});
+        const Vec3 y = cross(z, x);
+        pose.q = fromAxes(x, y, z);
 
-    float largest = 0.05f;
-    for (const Vec3& eye : eyes) {
-        forEachPoint(hand, [&](Vec3 p, float margin) {
-            float u, v, s;
-            if (!project(eye, p, u, v, s)) return;
-            largest = std::max({largest, std::fabs(u) + margin * s, std::fabs(v) + margin * s});
-        });
+        float left = 1e9f, right = -1e9f, bottom = 1e9f, top = -1e9f;
+        for (const Vec3& eye : eyes) {
+            forEachPoint(hand, [&](Vec3 p, float margin) {
+                float u, v, s;
+                if (!project(eye, p, u, v, s)) return;
+                left = std::min(left, u - margin * s);
+                right = std::max(right, u + margin * s);
+                bottom = std::min(bottom, v - margin * s);
+                top = std::max(top, v + margin * s);
+            });
+        }
+        if (left > right) {  // Hand liegt hinter den Augen
+            halfSize = 0.05f;
+            return true;
+        }
+        // Reserve für Bewegung; die Obergrenze greift, wenn die Hand fast das Gesicht berührt.
+        const float largest = std::max({right, -left, top, -bottom, 0.05f});
+        halfSize = std::min(largest * 1.15f, 0.6f);
+        if (pass < 2) pose.p = pose.p + x * ((left + right) * 0.5f) + y * ((bottom + top) * 0.5f);
     }
-    // Reserve für Bewegung; die Obergrenze greift, wenn die Hand fast das Gesicht berührt.
-    halfSize = std::min(largest * 1.25f, 0.6f);
     return true;
 }
 

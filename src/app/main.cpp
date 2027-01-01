@@ -314,6 +314,7 @@ void App::drawMenuTab() {
 
 void App::drawPreview() {
     if (!m_previewOk) return;
+    renderPreview();  // nur, solange ein Reiter mit Vorschau offen ist
     ImGui::SeparatorText("Vorschau aus Sicht des Fahrers");
     const float side = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 20);
     ImGui::Image(reinterpret_cast<ImTextureID>(m_previewView.Get()), {side, side});
@@ -446,7 +447,6 @@ void App::draw() {
 }
 
 void App::renderPreview() {
-    if (!m_previewOk) return;
     // Festes "Fenster" im Blickfeld eines gedachten, geradeaus schauenden Fahrers.
     HoloWindow view;
     view.pose.p = {0, -0.18f, -0.45f};
@@ -647,7 +647,6 @@ int App::run(HINSTANCE instance, bool startInTray) {
         if (visible && now >= nextDraw) {
             // Während des Rennens reicht ein träges Fenster, die Grafikkarte gehört dem Spiel.
             nextDraw = now + std::chrono::milliseconds(m_iracing.simulation ? 250 : 16);
-            renderPreview();
             ImGui_ImplDX11_NewFrame();
             ImGui_ImplWin32_NewFrame();
             ImGui::NewFrame();

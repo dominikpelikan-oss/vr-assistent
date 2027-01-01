@@ -11,6 +11,8 @@ namespace vra {
 
 class HandRenderer {
 public:
+    // Übersetzt die Shader vorab. Das dauert und gehört deshalb nicht in den Bildtakt eines Spiels.
+    static void prepare();
     bool init(ID3D11Device* device, const HandMesh& mesh);
 
     // target: quadratische Textur mit einem sRGB-Format (Ausgabe mit vormultipliziertem Alpha).
@@ -19,6 +21,7 @@ public:
                 const HandConfig& style, float alpha, ID3D11Texture2D* target, DXGI_FORMAT format, uint32_t size);
 
 private:
+    bool createTextures();
     bool ensureTargets(DXGI_FORMAT format, uint32_t size);
 
     ComPtr<ID3D11Device> m_device;
@@ -29,6 +32,9 @@ private:
     ComPtr<ID3D11RasterizerState> m_rasterRight, m_rasterLeft;
     ComPtr<ID3D11DepthStencilState> m_depthState;
     ComPtr<ID3D11BlendState> m_blend;
+    static constexpr UINT kTextures = 6;
+    ComPtr<ID3D11ShaderResourceView> m_textures[kTextures];  // je Stoff Relief, dann je Stoff Farbe und Rauheit
+    ComPtr<ID3D11SamplerState> m_sampler;
     UINT m_indexCount = 0;
 
     // Zwischenziel mit Kantenglättung

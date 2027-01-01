@@ -95,6 +95,10 @@ for pattern in ("*_laufzeit.log", "*_[0-9]*.bmp"):  # Ergebnisse früherer Läuf
     for old in out.glob(pattern):
         old.unlink()
 shutil.rmtree(app_data, ignore_errors=True)
+# Testrechner haben keine Grafikkarte. Kleinste Auflösung, damit die Attrappen trotzdem flüssig laufen;
+# das Aussehen in voller Auflösung zeigt hand_preview.
+app_data.mkdir(parents=True)
+(app_data / "config.ini").write_text("hands_resolution = 256\n")
 leap_dll.parent.mkdir(parents=True, exist_ok=True)
 shutil.copy(tests / "LeapC.dll", leap_dll)
 reg("add", OPENXR, "/v", "ActiveRuntime", "/t", "REG_SZ", "/d", win(tests / "mock_runtime.json"), "/f")

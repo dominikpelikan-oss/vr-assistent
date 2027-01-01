@@ -1,6 +1,6 @@
 # VR-Assistent
 
-Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine Hände ein, gemessen vom Ultraleap-Sensor. iRacing läuft dabei wie gewohnt im OpenXR-Modus über die Pimax-Laufzeit, ohne SteamVR.
+Zeigt das iRacing-Hauptmenü in der Pimax Crystal und blendet im Rennen deine Hände in Rennhandschuhen ein, gemessen vom Ultraleap-Sensor. iRacing läuft dabei wie gewohnt im OpenXR-Modus über die Pimax-Laufzeit, ohne SteamVR.
 
 - **Hauptmenü:** Sobald iRacing offen ist, erscheint sein Fenster als Leinwand in der Brille. Bedient wird es mit der normalen Maus, der Mauszeiger ist im Bild zu sehen.
 - **Rennen:** Startet die Simulation, gibt das Programm die Brille frei. iRacing lädt dann eine kleine OpenXR-Layer, die den Sensor selbst ausliest und die Hände zeichnet. Garage, Optionen und Replay zeigt iRacing ohnehin selbst in der Brille.
@@ -52,6 +52,12 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 | Hände flackern oder verschwinden im Rennen, obwohl der Status „aktiv“ meldet | in `Dokumente\iRacing\rendererDX11OpenXR.ini` den Wert `DepthLayerExtensionEnabled=0` setzen (Empfehlung von OpenKneeboard für Zusatzbilder) |
 | Keine Hände im Rennen | Status „Hände in iRacing“ lesen, Einzelheiten in `layer.log` (Reiter „Tasten und Hilfe“) |
 
+## Handschuhe
+
+Handrücken aus Strickstoff, Innenhand aus Wildleder mit Griffnoppen, Knöchelpolster und Klettlasche aus Leder. Die **Akzentfarbe** unter „Hände“ färbt Streifen, Fingerseiten, Noppen und Einfassung. Reicht die Leistung der Grafikkarte nicht, dort die „Auflösung“ senken.
+
+Die Stoffe stammen aus Materialscans von [Poly Haven](https://polyhaven.com) (Lizenz CC0): [Knitted Fleece](https://polyhaven.com/a/knitted_fleece), [Scuba Suede](https://polyhaven.com/a/scuba_suede) und [Leather Red 02](https://polyhaven.com/a/leather_red_02).
+
 ## Für Entwickler
 
 Bauen mit Visual Studio 2022 und CMake:
@@ -68,6 +74,9 @@ ctest --test-dir build -C Release
 | `src/win` | Ultraleap-Anbindung, Direct3D-Renderer, OpenXR-Bausteine, genutzt von Programm und Layer |
 | `src/layer` | OpenXR-Layer für iRacing |
 | `src/app` | Programm: Menü-Sitzung, Fensteraufnahme, Oberfläche |
+| `tools` | erzeugt die Handschuh-Texturen (`res/glove_textures.bin`) aus den Materialscans |
 | `tests` | Kern-Tests sowie nachgebaute Laufzeit, Sensor und iRacing-Attrappe |
+
+`hand_preview <Ordner>` zeichnet die Handschuhe aus mehreren Blickwinkeln, ganz ohne Brille und Sensor.
 
 `tests/e2e.py` spielt den ganzen Ablauf durch. Das Skript verändert Registry und Programmordner und gehört deshalb nur auf Wegwerf-Systeme. GitHub Actions führt es bei jedem Push aus und legt das fertige Programm als Artefakt `VR-Assistent` ab.

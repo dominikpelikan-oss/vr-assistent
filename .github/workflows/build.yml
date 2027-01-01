@@ -20,6 +20,10 @@ jobs:
           cmake --build build --config Release --parallel
       - name: Kern-Tests
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Handschuhe zeichnen
+        run: |
+          mkdir handschuhe
+          build/tests/hand_preview.exe handschuhe
       - name: Gesamttest mit nachgebauter Brille, Sensor und iRacing
         env:
           PYTHONUTF8: "1"
@@ -29,7 +33,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e2e-ergebnis
-          path: e2e-ergebnis
+          path: |
+            e2e-ergebnis
+            handschuhe
       - name: Paket schnüren
         run: cmake --install build --config Release --component paket --prefix VR-Assistent
       - uses: actions/upload-artifact@v4

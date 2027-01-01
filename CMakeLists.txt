@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(VrAssistent VERSION 0.1.0 LANGUAGES C CXX)
+project(VrAssistent VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,6 +61,11 @@ function(add_version_info target type description)
     target_sources(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${target}_version.rc)
 endfunction()
 
+# Materialtexturen der Handschuhe stecken in jeder Datei, die Hände zeichnet.
+set(GLOVE_TEXTURES ${CMAKE_CURRENT_SOURCE_DIR}/res/glove_textures.bin)
+configure_file(res/glove.rc.in ${CMAKE_CURRENT_BINARY_DIR}/glove.rc @ONLY)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/glove.rc PROPERTIES OBJECT_DEPENDS ${GLOVE_TEXTURES})
+
 # --- Gemeinsame Windows-Bausteine -------------------------------------------------------------
 add_library(vrwin STATIC
     src/win/common.cpp
@@ -72,7 +77,7 @@ target_link_libraries(vrwin PUBLIC core OpenXR::headers d3d11 shell32 ole32 user
 target_compile_definitions(vrwin PUBLIC UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS VRA_VERSION="${PROJECT_VERSION}")
 
 # --- OpenXR-Layer (wird von iRacing geladen) ---------------------------------------------------
-add_library(layer SHARED src/layer/layer.cpp)
+add_library(layer SHARED src/layer/layer.cpp ${CMAKE_CURRENT_BINARY_DIR}/glove.rc)
 target_link_libraries(layer PRIVATE vrwin)
 set_target_properties(layer PROPERTIES OUTPUT_NAME VrAssistentLayer PREFIX "")
 add_version_info(layer 2 "VR-Assistent OpenXR-Layer (Haende in iRacing)")
@@ -94,6 +99,7 @@ add_executable(app WIN32
     src/app/menu_session.cpp
     src/app/scene_renderer.cpp
     src/app/system.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/glove.rc
     res/app.rc)
 target_link_libraries(app PRIVATE vrwin imgui OpenXR::openxr_loader dxgi dwmapi windowsapp advapi32)
 set_target_properties(app PROPERTIES OUTPUT_NAME VR-Assistent)
@@ -125,7 +131,9 @@ if(VRA_BUILD_TESTS)
     target_link_libraries(fake_ui PRIVATE user32 gdi32)
     target_compile_definitions(fake_ui PRIVATE UNICODE _UNICODE)
     set_target_properties(fake_ui PROPERTIES OUTPUT_NAME iRacingUI)
-    set_target_properties(mock_runtime fake_leapc fake_sim fake_ui PROPERTIES
+    add_executable(hand_preview tests/hand_preview.cpp ${CMAKE_CURRENT_BINARY_DIR}/glove.rc)
+    target_link_libraries(hand_preview PRIVATE vrwin)
+    set_target_properties(mock_runtime fake_leapc fake_sim fake_ui hand_preview PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${VRA_TEST_DIRECTORY})
     add_custom_command(TARGET mock_runtime POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/mock_runtime.json $<TARGET_FILE_DIR:mock_runtime>)

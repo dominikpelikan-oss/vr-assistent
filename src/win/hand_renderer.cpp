@@ -1,7 +1,12 @@
 #include "win/hand_renderer.h"
 
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
+
+#include "win/glove_shader.h"
 
 namespace vra {
 namespace {
@@ -18,70 +23,53 @@ struct Constants {
 };
 static_assert(sizeof(Constants) % 16 == 0);
 
-const char kShader[] = R"(
-cbuffer Constants : register(b0) {
-    row_major float3x4 bones[21];
-    row_major float4x4 viewProjection;
-    float3 accent;
-    float opacity;
-    float3 eye;
-    float brightness;
-};
-struct VsIn {
-    float3 position : POSITION;
-    float3 normal : NORMAL;
-    float4 color : COLOR;
-    uint4 bone : BLENDINDICES;
-    float4 weight : BLENDWEIGHT;
-};
-struct VsOut {
-    float4 clip : SV_Position;
-    float3 world : TEXCOORD0;
-    float3 normal : TEXCOORD1;
-    float4 color : TEXCOORD2;
-};
-VsOut vsMain(VsIn v) {
-    float3x4 skin = bones[v.bone.x] * v.weight.x + bones[v.bone.y] * v.weight.y +
-                    bones[v.bone.z] * v.weight.z + bones[v.bone.w] * v.weight.w;
-    VsOut o;
-    o.world = mul(skin, float4(v.position, 1));
-    o.normal = mul((float3x3)skin, v.normal);
-    o.clip = mul(viewProjection, float4(o.world, 1));
-    o.color = v.color;
-    return o;
+// Aufbau von res/glove_textures.bin, siehe tools/make_textures.py
+constexpr UINT kTextureSize = 512, kTextureMips = 10;
+
+std::string shaderSource() {
+    char sizes[160];
+    std::snprintf(sizes, sizeof(sizes), "#define STRAP_START %.2f\n#define STRAP_END %.2f\n#define CUFF_END %.2f\n",
+                  kStrapStart, kStrapEnd, kCuffEnd);
+    return std::string(sizes) + kGloveShaderForm + kGloveShaderLight;
 }
-float4 psMain(VsOut i) : SV_Target {
-    float3 n = normalize(i.normal);
-    float3 v = normalize(eye - i.world);
-    float3 l = normalize(float3(-0.35, 0.85, 0.40));
-    float3 h = normalize(l + v);
-    float3 cloth = float3(0.105, 0.11, 0.13) * i.color.g;
-    float soft = max(fwidth(i.color.r), 0.01) * 0.75;
-    float3 base = lerp(cloth, accent, smoothstep(0.5 - soft, 0.5 + soft, i.color.r));
-    float ambient = lerp(0.35, 0.85, n.y * 0.5 + 0.5);
-    float diffuse = saturate(dot(n, l)) * 0.95;
-    float rim = pow(1 - saturate(dot(n, v)), 3) * 0.06;
-    float gloss = pow(saturate(dot(n, h)), 28) * i.color.b * 0.22;
-    float3 lit = (base * (ambient + diffuse) + rim + gloss) * brightness;
-    float a = saturate(i.color.a) * opacity;
-    return float4(saturate(lit) * a, a);
+
+struct Shaders {
+    ComPtr<ID3DBlob> vs, ps;
+};
+const Shaders& gloveShaders() {
+    static const Shaders shaders = [] {
+        const std::string source = shaderSource();
+        return Shaders{compileShader(source.c_str(), "vsMain", "vs_5_0"), compileShader(source.c_str(), "psMain", "ps_5_0")};
+    }();
+    return shaders;
 }
-)";
+
+// Texturdaten aus der eigenen EXE oder DLL.
+std::span<const uint8_t> gloveTextures() {
+    HMODULE module = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&gloveTextures), &module);
+    const HRSRC info = FindResourceW(module, L"GLOVE_TEXTURES", RT_RCDATA);
+    const HGLOBAL data = info ? LoadResource(module, info) : nullptr;
+    if (!data) return {};
+    return {static_cast<const uint8_t*>(LockResource(data)), SizeofResource(module, info)};
+}
 
 float toLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 
 }  // namespace
 
+void HandRenderer::prepare() { gloveShaders(); }
+
 bool HandRenderer::init(ID3D11Device* device, const HandMesh& mesh) {
     m_device = device;
-    const auto vs = compileShader(kShader, "vsMain", "vs_5_0");
-    const auto ps = compileShader(kShader, "psMain", "ps_5_0");
+    const auto& [vs, ps] = gloveShaders();
     if (!vs || !ps) return false;
 
     const D3D11_INPUT_ELEMENT_DESC layout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(HandVertex, position), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(HandVertex, normal), D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(HandVertex, color), D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"GLOVE", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(HandVertex, pad), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"BLENDINDICES", 0, DXGI_FORMAT_R8G8B8A8_UINT, 0, offsetof(HandVertex, bones), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"BLENDWEIGHT", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(HandVertex, weights), D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
@@ -131,7 +119,40 @@ bool HandRenderer::init(ID3D11Device* device, const HandMesh& mesh) {
         logLine("Handdarstellung: Direct3D-Objekte: 0x%08lX", hr);
         return false;
     }
-    return true;
+    return createTextures();
+}
+
+bool HandRenderer::createTextures() {
+    std::span<const uint8_t> data = gloveTextures();
+    for (ComPtr<ID3D11ShaderResourceView>& view : m_textures) {
+        std::vector<D3D11_SUBRESOURCE_DATA> levels;
+        for (UINT size = kTextureSize; size > 0; size /= 2) {
+            const UINT blocks = std::max(size / 4, 1u);
+            const size_t bytes = size_t{blocks} * blocks * 16;
+            if (data.size() < bytes) {
+                logLine("Handdarstellung: Texturen fehlen");
+                return false;
+            }
+            levels.push_back({data.data(), blocks * 16, 0});
+            data = data.subspan(bytes);
+        }
+        const CD3D11_TEXTURE2D_DESC desc(DXGI_FORMAT_BC5_UNORM, kTextureSize, kTextureSize, 1, kTextureMips,
+                                         D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE);
+        ComPtr<ID3D11Texture2D> texture;
+        HRESULT hr = m_device->CreateTexture2D(&desc, levels.data(), &texture);
+        if (SUCCEEDED(hr)) hr = m_device->CreateShaderResourceView(texture.Get(), nullptr, &view);
+        if (FAILED(hr)) {
+            logLine("Handdarstellung: Texturen: 0x%08lX", hr);
+            return false;
+        }
+    }
+    CD3D11_SAMPLER_DESC sampler(D3D11_DEFAULT);
+    sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.MaxAnisotropy = 4;
+    sampler.AddressU = sampler.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+    const HRESULT hr = m_device->CreateSamplerState(&sampler, &m_sampler);
+    if (FAILED(hr)) logLine("Handdarstellung: Texturfilter: 0x%08lX", hr);
+    return SUCCEEDED(hr);
 }
 
 bool HandRenderer::ensureTargets(DXGI_FORMAT format, uint32_t size) {
@@ -196,6 +217,10 @@ bool HandRenderer::render(ID3D11DeviceContext* context, std::span<const Hand> ha
         context->GSSetShader(nullptr, nullptr, 0);
         context->PSSetShader(m_ps.Get(), nullptr, 0);
         context->PSSetConstantBuffers(0, 1, m_constants.GetAddressOf());
+        ID3D11ShaderResourceView* textures[kTextures];
+        for (UINT i = 0; i < kTextures; ++i) textures[i] = m_textures[i].Get();
+        context->PSSetShaderResources(0, kTextures, textures);
+        context->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
         context->RSSetViewports(1, &viewport);
         context->OMSetDepthStencilState(m_depthState.Get(), 0);
         context->OMSetBlendState(m_blend.Get(), nullptr, 0xFFFFFFFF);

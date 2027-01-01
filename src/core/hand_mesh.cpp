@@ -75,30 +75,43 @@ float distance(const Cone& c, Vec3 p) {
     return length(p - lerp(c.a, c.b, t)) - (c.ra + (c.rb - c.ra) * t);
 }
 
+float smoothStep(float lo, float hi, float x) {
+    const float t = clampf((x - lo) / (hi - lo), 0, 1);
+    return t * t * (3 - 2 * t);
+}
+
 float smoothMin(float a, float b, float k) {
     const float h = std::max(k - std::fabs(a - b), 0.0f) / k;
     return std::min(a, b) - h * h * k * 0.25f;
 }
 
 struct Shape {
+    static constexpr float kGlove = 1.8f * kMm;  // Handschuh trägt auf
+
+    struct Pad {  // Polster über dem Knöchel, von oben gesehen ein Langloch
+        Vec3 a, b;
+        float radius;
+    };
+
     std::array<std::array<Cone, 3>, kFingers> fingers;
     std::vector<Cone> palm;
+    std::array<Pad, kFingers - 1> pads;
     Cone cuff;
 
     explicit Shape(const Hand& h) {
         for (int f = 0; f < kFingers; ++f) {
             for (int b = 1; b < kFingerBones; ++b) {
                 const float r0 = h.radius[f][b];
-                const float r1 = b + 1 < kFingerBones ? h.radius[f][b + 1] : r0 * 0.86f;
+                const float r1 = b + 1 < kFingerBones ? h.radius[f][b + 1] : r0 * 0.9f;
                 Vec3 end = h.joints[f][b + 1];
                 if (b == 3) {  // Kuppe soll an der gemessenen Spitze enden
                     end = end - normalizeOr(end - h.joints[f][b], {0, 0, -1}) * (r1 * 0.8f);
                 }
-                fingers[f][b - 1] = {h.joints[f][b], end, r0, r1};
+                fingers[f][b - 1] = {h.joints[f][b], end, r0 + kGlove, r1 + kGlove};
             }
         }
         const auto add = [this](Vec3 a, Vec3 b, float ra, float rb) {
-            palm.push_back({a, b, ra * kMm, rb * kMm});
+            palm.push_back({a, b, ra * kMm + kGlove, rb * kMm + kGlove});
         };
         const auto& j = h.joints;
         for (int f = 1; f < kFingers; ++f) {
@@ -107,6 +120,8 @@ struct Shape {
                 add(lerp(j[f - 1][0], j[f][0], 0.5f), lerp(j[f - 1][1], j[f][1], 0.5f) + Vec3{0, 0, 4 * kMm},
                     12.0f, 9.5f);
             }
+            const Vec3 back = normalizeOr(j[f][0] - j[f][1], {0, 0, 1}), front = normalizeOr(j[f][2] - j[f][1], {0, 0, -1});
+            pads[f - 1] = {j[f][1] + back * (10 * kMm), j[f][1] + front * (9 * kMm), (f == 4 ? 5.8f : 7.0f) * kMm};
         }
         const Vec3 thumbBase = j[0][1];
         add(thumbBase, j[0][2], 13.5f, 11.5f);                                    // Daumenballen
@@ -115,7 +130,7 @@ struct Shape {
         add(j[4][0] + Vec3{3, -4, 2} * kMm, lerp(j[4][0], j[4][1], 0.7f) + Vec3{0, -4 * kMm, 0},
             12.0f, 10.0f);                                                        // Kleinfingerballen
         add({-13 * kMm, 0, 2 * kMm}, {13 * kMm, 0, 2 * kMm}, 15.0f, 15.0f);       // Handgelenk
-        cuff = {{0, 0, 12 * kMm}, {0, 0, 75 * kMm}, 24 * kMm, 29 * kMm};
+        cuff = {{0, 0, 12 * kMm}, {0, 0, 78 * kMm}, 25 * kMm, 28 * kMm};
     }
 
     float cuffDistance(Vec3 p) const {
@@ -124,7 +139,7 @@ struct Shape {
     }
     float fingerDistance(int f, Vec3 p) const {
         float d = distance(fingers[f][0], p);
-        for (int b = 1; b < 3; ++b) d = smoothMin(d, distance(fingers[f][b], p), 4 * kMm);
+        for (int b = 1; b < 3; ++b) d = smoothMin(d, distance(fingers[f][b], p), 1.5f * kMm);  // mehr würde die Gelenke aufblähen
         return d;
     }
     float palmDistance(Vec3 p) const {
@@ -132,22 +147,45 @@ struct Shape {
         for (const Cone& c : palm) d = smoothMin(d, distance(c, p), 8 * kMm);
         return smoothMin(d, cuffDistance(p), 14 * kMm);
     }
-    float operator()(Vec3 p) const {
+    // Glatte Hand ohne Aufsätze.
+    float body(Vec3 p) const {
         float d = palmDistance(p);
         for (int f = 0; f < kFingers; ++f) d = smoothMin(d, fingerDistance(f, p), 6 * kMm);
         return d;
     }
+    // Abstand zum Polsterrand von oben gesehen, innen positiv.
+    float padEdge(Vec3 p) const {
+        float edge = -1.0f;
+        for (const Pad& pad : pads) {
+            const Vec3 ab = pad.b - pad.a;
+            const float t = clampf(dot(p - pad.a, ab) / dot(ab, ab), 0, 1);
+            const Vec3 d = p - lerp(pad.a, pad.b, t);
+            if (d.y > 0) edge = std::max(edge, pad.radius - std::sqrt(d.x * d.x + d.z * d.z));
+        }
+        return edge;
+    }
+    // Aufgesetzte Teile als Höhe über der glatten Hand, höchstens kMaxRelief.
+    static constexpr float kMaxRelief = 2.5f * kMm;
+    float relief(Vec3 p) const {
+        const float z = p.z / kMm;
+        float h = 1.7f * smoothStep(-0.3f, 2.2f, padEdge(p) / kMm);
+        h += 1.3f * smoothStep(kStrapStart - 0.6f, kStrapStart + 0.6f, z) * (1 - smoothStep(kStrapEnd - 0.6f, kStrapEnd + 0.6f, z));
+        h += 2.2f * smoothStep(kStrapEnd, kCuffEnd - 6, z) * (1 - smoothStep(kCuffEnd - 1.2f, kCuffEnd + 1.6f, z));
+        h -= 0.9f * smoothStep(-2, 5, z) * (1 - smoothStep(11, kStrapStart, z));  // Gummizug schnürt ein
+        return h * kMm;
+    }
+    float operator()(Vec3 p) const { return body(p) - relief(p); }
 };
 
 // ---------------------------------------------------------------------------------------------
-// Gewichte und Farben
+// Gewichte und Handschuhdaten
 
 void assignWeights(const Shape& shape, const Hand& bind, HandVertex& v) {
     std::array<float, kBones> dist;
     dist.fill(1.0f);
     for (int f = 0; f < kFingers; ++f) {
         if (f > 0) {
-            const Cone c{bind.joints[f][0], bind.joints[f][1], 11.5f * kMm, 11.0f * kMm};
+            const Cone c{bind.joints[f][0], bind.joints[f][1], 11.5f * kMm + Shape::kGlove, 11.0f * kMm + Shape::kGlove};
             dist[f * kFingerBones] = distance(c, v.position);
         }
         for (int b = 0; b < 3; ++b) dist[f * kFingerBones + 1 + b] = distance(shape.fingers[f][b], v.position);
@@ -189,24 +227,52 @@ void assignWeights(const Shape& shape, const Hand& bind, HandVertex& v) {
     v.weights[0] = static_cast<uint8_t>(v.weights[0] + rest);
 }
 
-void assignColor(const Hand& bind, HandVertex& v) {
-    const Vec3 p = v.position;
-    // Akzentmuster als Abstand zur Farbkante (0.5 = Kante, 2 mm Übergang). Der Shader macht
-    // daraus eine scharfe Linie, die nicht dem groben Punktraster folgt.
-    float edge = -1.0f;
-    for (int f = 1; f < kFingers; ++f) {  // Streifen auf dem Handrücken je Finger
-        const Vec3 a = lerp(bind.joints[f][0], bind.joints[f][1], 0.55f), b = bind.joints[f][3];
-        const float t = clampf(dot(p - a, b - a) / dot(b - a, b - a), 0, 1);
-        const Vec3 d = p - lerp(a, b, t);
-        const float stripe = 3.4f * kMm - std::sqrt(d.x * d.x + d.z * d.z);
-        edge = std::max(edge, std::min(stripe, (v.normal.y - 0.15f) * 8 * kMm));
-    }
-    edge = std::max(edge, 5 * kMm - std::fabs(p.z - 22 * kMm));  // Bündchen
+template <class Field>
+Vec3 gradient(const Field& field, Vec3 p) {
+    const float e = 0.5f * kMm;
+    return normalizeOr({field(p + Vec3{e, 0, 0}) - field(p - Vec3{e, 0, 0}), field(p + Vec3{0, e, 0}) - field(p - Vec3{0, e, 0}),
+                        field(p + Vec3{0, 0, e}) - field(p - Vec3{0, 0, e})}, {0, 1, 0});
+}
 
-    v.color[0] = clampf(0.5f + edge / (4 * kMm), 0, 1);
-    v.color[1] = v.normal.y < -0.25f && p.z < 8 * kMm ? 0.20f : 0.32f;  // Innenfläche etwas dunkler
-    v.color[2] = v.normal.y < -0.25f ? 0.15f : 0.35f;
-    v.color[3] = 1.0f - clampf((p.z - 50 * kMm) / (30 * kMm), 0, 1);  // Arm läuft weich aus
+void assignGlove(const Shape& shape, const Hand& bind, HandVertex& v) {
+    const Vec3 p = v.position;
+    const Vec3 smooth = gradient([&](Vec3 q) { return shape.body(q); }, p);
+
+    v.pad = clampf(std::min(shape.padEdge(p) / kMm, (smooth.y - 0.25f) * 20), -6, 6);
+    v.side = 10.5f * std::asin(clampf(smooth.y, -1, 1));
+
+    // Lage entlang des nächsten Fingers. Am Übergang zweier Glieder weich gemischt, sonst
+    // bekäme die Innenseite des Knicks einen Sprung.
+    float best = 1.0f;
+    for (int f = 0; f < kFingers; ++f) {
+        std::array<float, kFingerBones> dist, at;
+        dist.fill(1.0f);
+        for (int b = f == 0 ? 1 : 0; b < kFingerBones; ++b) {
+            const Vec3 a = bind.joints[f][b], ab = bind.joints[f][b + 1] - a;
+            const float t = dot(p - a, ab) / dot(ab, ab);
+            dist[b] = length(p - a - ab * clampf(t, 0, 1));
+            at[b] = static_cast<float>(b - 1) + t;  // darf über das Glied hinausreichen, damit der Abstand stimmt
+        }
+        const float nearest = *std::min_element(dist.begin(), dist.end());
+        if (nearest >= best) continue;
+        best = nearest;
+        float sum = 0, total = 0;
+        for (int b = f == 0 ? 1 : 0; b < kFingerBones; ++b) {
+            const float w = std::exp((nearest - dist[b]) / (1.5f * kMm));
+            sum += w * at[b];
+            total += w;
+        }
+        v.joint = clampf(sum / total, -1, 3);
+    }
+
+    // Wie viel Platz ist über dem Punkt? In Fingerzwischenräumen und Falten wird es dunkler.
+    float open = 0, sum = 0;
+    for (const float step : {2.0f, 5.0f, 10.0f, 18.0f}) {
+        const float weight = 1 / (step + 4);
+        open += weight * clampf(shape(p + v.normal * (step * kMm)) / (step * kMm), 0, 1);
+        sum += weight;
+    }
+    v.occlusion = open / sum;
 }
 
 }  // namespace
@@ -244,16 +310,28 @@ HandMesh buildHandMesh() {
     // "Surface Nets": je geschnittener Zelle ein Punkt, je geschnittener Gitterkante ein Viereck.
     const Hand bind = bindHand();
     const Shape shape(bind);
-    const float cell = 2.0f * kMm;
-    const Vec3 lo{-92 * kMm, -42 * kMm, -186 * kMm};
-    const int nx = 82, ny = 38, nz = 148;
+    const float cell = 1.5f * kMm;
+    const Vec3 lo{-93 * kMm, -42 * kMm, -186 * kMm};
+    const int nx = 111, ny = 51, nz = 201;
     const auto at = [&](int x, int y, int z) { return lo + Vec3{float(x), float(y), float(z)} * cell; };
     const auto id = [&](int x, int y, int z) { return (z * ny + y) * nx + x; };
 
     std::vector<float> field(static_cast<size_t>(nx) * ny * nz);
-    for (int z = 0; z < nz; ++z)
-        for (int y = 0; y < ny; ++y)
-            for (int x = 0; x < nx; ++x) field[id(x, y, z)] = shape(at(x, y, z));
+    // Nur nahe der Oberfläche genau rechnen: Liegt ein ganzer Würfel weit weg, genügt sein Mittelwert.
+    constexpr int kBlock = 6;
+    const float reach = cell * kBlock * 0.5f * 1.7321f + Shape::kMaxRelief + cell;
+    for (int bz = 0; bz < nz; bz += kBlock) {
+        for (int by = 0; by < ny; by += kBlock) {
+            for (int bx = 0; bx < nx; bx += kBlock) {
+                const float middle = shape(at(bx, by, bz) + Vec3{1, 1, 1} * (cell * (kBlock - 1) * 0.5f));
+                const bool near = std::fabs(middle) < reach;
+                for (int z = bz; z < std::min(bz + kBlock, nz); ++z)
+                    for (int y = by; y < std::min(by + kBlock, ny); ++y)
+                        for (int x = bx; x < std::min(bx + kBlock, nx); ++x)
+                            field[id(x, y, z)] = near ? shape(at(x, y, z)) : middle;
+            }
+        }
+    }
 
     HandMesh mesh;
     std::unordered_map<int, uint32_t> cellVertex;
@@ -278,17 +356,11 @@ HandMesh buildHandMesh() {
                 if (!crossings) continue;
                 HandVertex v{};
                 v.position = sum * (1.0f / crossings);
-                const auto gradient = [&](Vec3 p) {
-                    const float e = 0.5f * kMm;
-                    return normalizeOr({shape(p + Vec3{e, 0, 0}) - shape(p - Vec3{e, 0, 0}),
-                                        shape(p + Vec3{0, e, 0}) - shape(p - Vec3{0, e, 0}),
-                                        shape(p + Vec3{0, 0, e}) - shape(p - Vec3{0, 0, e})}, {0, 1, 0});
-                };
                 // Punkt exakt auf die Oberfläche ziehen, das glättet die Rasterung.
-                v.position = v.position - gradient(v.position) * shape(v.position);
-                v.normal = gradient(v.position);
+                v.position = v.position - gradient(shape, v.position) * shape(v.position);
+                v.normal = gradient(shape, v.position);
                 assignWeights(shape, bind, v);
-                assignColor(bind, v);
+                assignGlove(shape, bind, v);
                 cellVertex[id(x, y, z)] = static_cast<uint32_t>(mesh.vertices.size());
                 mesh.vertices.push_back(v);
             }

@@ -93,6 +93,7 @@ static void testMesh() {
     CHECK(mesh.vertices.size() > 5000 && mesh.vertices.size() < 60000);
 
     float minZ = 0;
+    int pads = 0;
     for (const HandVertex& v : mesh.vertices) {
         int sum = 0;
         for (int i = 0; i < 4; ++i) {
@@ -102,8 +103,14 @@ static void testMesh() {
         CHECK(sum == 255);
         CHECK(near(length(v.normal), 1, 1e-3f));
         minZ = std::min(minZ, v.position.z);
+        CHECK(v.joint >= -1 && v.joint <= 3 && v.occlusion >= 0 && v.occlusion <= 1 && std::fabs(v.pad) <= 6);
+        // Der Handrücken zeigt nach oben, und Polster sitzen nur dort.
+        if (v.normal.y > 0.9f) CHECK(v.side > 5);
+        if (v.normal.y < -0.9f) CHECK(v.side < -5 && v.pad < 0);
+        pads += v.pad > 2;
     }
-    CHECK(near(minZ, -0.173f, 0.004f));  // Mittelfinger endet an der Fingerspitze
+    CHECK(pads > 200);
+    CHECK(near(minZ, -0.175f, 0.003f));  // Mittelfinger endet samt Handschuh knapp hinter der Fingerspitze
 
     // Geschlossene Oberfläche: Volumen positiv, wenn alle Dreiecke nach außen zeigen.
     double volume = 0;
@@ -162,9 +169,13 @@ static void testHoloWindow() {
     CHECK(!w.update(hand, eyes));  // bleibt danach stehen
     CHECK(w.halfSize > 0.08f && w.halfSize < 0.4f);
 
+    // Die Hand füllt das Bild gut aus, sonst ginge Auflösung verloren.
+    float reach = 0;
     for (const Vec3& eye : eyes) {
         Mat44 m;
         CHECK(w.projection(eye, m));
+        for (const auto& finger : hand.joints)
+            for (const Vec3& j : finger) reach = std::max({reach, std::fabs(clip(m, j).x), std::fabs(clip(m, j).y)});
         // Fensterecken liegen für jedes Auge genau auf den Bildecken ...
         const Vec3 corner = transform(w.pose, {w.halfSize, w.halfSize, 0});
         const Vec3 c = clip(m, corner);
@@ -178,6 +189,8 @@ static void testHoloWindow() {
         CHECK(near(s.x, hit.x / w.halfSize, 1e-3f) && near(s.y, hit.y / w.halfSize, 1e-3f));
         CHECK(std::fabs(s.x) < 1 && std::fabs(s.y) < 1);
     }
+
+    CHECK(reach > 0.7f);
 
     // Kleine Bewegung: Fenster bleibt. Große Bewegung: Fenster folgt.
     CHECK(!w.update(transformHand({{}, {0.01f, 0.005f, 0}}, hand), eyes));
