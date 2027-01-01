@@ -1,0 +1,48 @@
+# Vorübergehend: prüft, ob sich die deutsche Spracherkennung von Windows nachinstallieren und nutzen lässt.
+name: Sprachprobe
+on:
+  push:
+    paths: [.github/workflows/sprachprobe.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Installieren
+        shell: pwsh
+        run: |
+          [Environment]::OSVersion.VersionString
+          $tokens = { 'Speech','Speech_OneCore' | % { $r = $_; 'Recognizers','Voices' | % { Get-ChildItem "HKLM:\SOFTWARE\Microsoft\$r\$_\Tokens" -ErrorAction SilentlyContinue | % Name } } }
+          & $tokens
+          Get-WindowsCapability -Online -Name 'Language.*~~~de-DE*' | Format-Table Name, State
+          foreach ($part in 'Basic','Speech','TextToSpeech') {
+            $begin = Get-Date
+            try { Add-WindowsCapability -Online -Name "Language.$part~~~de-DE~0.0.1.0" | Out-String } catch { "FEHLER $part $_" }
+            "$part $([int]((Get-Date) - $begin).TotalSeconds) s"
+          }
+          & $tokens
+      - name: Erkennen
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Speech
+          [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() | Format-List Id, Culture, Description
+          $tts = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $tts.GetInstalledVoices() | % { $_.VoiceInfo.Name + ' ' + $_.VoiceInfo.Culture }
+          $de = [System.Globalization.CultureInfo]'de-DE'
+          $tts.SelectVoiceByHints('NotSet', 'NotSet', 0, $de)
+          $asr = New-Object System.Speech.Recognition.SpeechRecognitionEngine $de
+          $list = 'zwanzig Liter tanken','dreissig Liter tanken','alle Reifen','keine Reifen','Scheibe reinigen','Reifen links'
+          $choices = New-Object System.Speech.Recognition.Choices
+          $choices.Add([string[]]$list)
+          $builder = New-Object System.Speech.Recognition.GrammarBuilder $choices
+          $builder.Culture = $de
+          $asr.LoadGrammar((New-Object System.Speech.Recognition.Grammar $builder))
+          foreach ($text in $list + 'das Wetter ist schoen') {
+            $tts.SetOutputToWaveFile("$pwd\a.wav"); $tts.Speak($text); $tts.SetOutputToNull()
+            $asr.SetInputToWaveFile("$pwd\a.wav")
+            $r = $asr.Recognize()
+            "$text -> $(if ($r) { $r.Text + ' ' + $r.Confidence } else { 'nichts' })"
+            $asr.SetInputToNull()
+          }
