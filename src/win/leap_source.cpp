@@ -1,9 +1,18 @@
 #include "win/leap_source.h"
 
+#include <utility>
+
 #include "win/common.h"
 #include "win/leapc_types.h"
 
 namespace vra {
+
+HMODULE loadLeapC() {
+    wchar_t programFiles[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"ProgramW6432", programFiles, MAX_PATH) && !GetEnvironmentVariableW(L"ProgramFiles", programFiles, MAX_PATH)) return nullptr;
+    const std::wstring path = std::wstring(programFiles) + L"\\Ultraleap\\LeapSDK\\lib\\x64\\LeapC.dll";
+    return LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
 
 struct LeapApi {
     uint32_t(__cdecl* createConnection)(const void*, void**) = nullptr;
@@ -18,13 +27,7 @@ struct LeapApi {
     uint32_t(__cdecl* setTrackingMode)(void*, int32_t) = nullptr;  // erst ab Gemini 5
 
     bool load() {
-        wchar_t programFiles[MAX_PATH];
-        if (!GetEnvironmentVariableW(L"ProgramW6432", programFiles, MAX_PATH) &&
-            !GetEnvironmentVariableW(L"ProgramFiles", programFiles, MAX_PATH)) {
-            return false;
-        }
-        const std::wstring path = std::wstring(programFiles) + L"\\Ultraleap\\LeapSDK\\lib\\x64\\LeapC.dll";
-        const HMODULE dll = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        const HMODULE dll = loadLeapC();
         if (!dll) return false;
         const auto get = [dll](auto& fn, const char* name) {
             fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(GetProcAddress(dll, name));
@@ -49,7 +52,7 @@ Vec3 toMeters(LeapVector v) { return {v.x * 0.001f, v.y * 0.001f, v.z * 0.001f};
 Hand convert(const LeapHand& in) {
     Hand h;
     h.left = in.type == 0;
-    h.confidence = in.confidence;
+    h.confidence = 1;  // Ultraleap füllt das Feld nicht, jede gemeldete Hand ist gemessen
     h.palm = toMeters(in.palm.position);
     h.palmNormal = normalizeOr({in.palm.normal.x, in.palm.normal.y, in.palm.normal.z}, {0, -1, 0});
     for (int f = 0; f < kFingers; ++f) {
@@ -76,6 +79,29 @@ HandFrame convert(const LeapTrackingEvent& event) {
     HandFrame frame;
     for (const LeapHand* h : best) {
         if (h) frame.hands[frame.count++] = convert(*h);
+    }
+    return frame;
+}
+
+Vec3 vec(const float (&v)[3]) { return {v[0], v[1], v[2]}; }
+
+HandFrame convert(const hand_stream::Data& data) {
+    HandFrame frame;
+    for (int side = 0; side < 2; ++side) {
+        const hand_stream::Hand& in = data.hands[side];
+        if (in.source == hand_stream::kMissing) continue;
+        Hand& h = frame.hands[frame.count++];
+        h.left = side == 0;
+        h.confidence = in.source == hand_stream::kMeasured ? 1.0f : 0.5f;
+        h.palm = vec(in.palm);
+        h.palmNormal = normalizeOr(vec(in.palmNormal), {0, -1, 0});
+        for (int f = 0; f < kFingers; ++f) {
+            for (int j = 0; j < kFingerJoints; ++j) h.joints[f][j] = vec(in.joints[f][j]);
+            for (int b = 0; b < kFingerBones; ++b) h.radius[f][b] = in.radius[f][b];
+        }
+        h.wrist = vec(in.wrist);
+        h.elbow = vec(in.elbow);
+        h.armRadius = in.armRadius;
     }
     return frame;
 }
@@ -160,7 +186,9 @@ void LeapSource::run() {
                 break;
             case kLeapTracking: {
                 m_state = LeapState::Ready;
-                const HandFrame frame = convert(*static_cast<const LeapTrackingEvent*>(msg.event));
+                const auto& event = *static_cast<const LeapTrackingEvent*>(msg.event);
+                const HandFrame frame = convert(event);
+                if (m_listener) m_listener(frame, clampf(static_cast<float>(m_api->getNow() - event.timestamp) * 1e-6f, 0, 0.1f));
                 const std::lock_guard lock(m_mutex);
                 m_latest = frame;
                 m_latestTime = m_api->getNow();
@@ -181,6 +209,10 @@ void LeapSource::run() {
 
 HandFrame LeapSource::sample(float predictionMs) {
     const std::lock_guard lock(m_mutex);
+    hand_stream::Data steady;
+    const bool steadied = m_steady.read(predictionMs, steady);
+    if (std::exchange(m_steadied, steadied) != steadied) logLine("Hände: %s", steadied ? "kommen vom Hand-Stabilisator" : "kommen wieder direkt vom Sensor");
+    if (steadied) return convert(steady);
     if (!m_connection || !m_latestTime) return {};
     const int64_t now = m_api->getNow();  // Mikrosekunden
     if (now - m_latestTime > 150'000) return {};  // Sensor liefert nichts mehr

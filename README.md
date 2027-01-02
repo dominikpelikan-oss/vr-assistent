@@ -182,6 +182,7 @@ Der Kopf des Programmfensters zeigt den Zustand von iRacing, Brille, Sensor und 
 | Bild in iRacing bleibt schwarz, sobald die Layer eingerichtet ist | iRacing beenden, im Reiter „Hände“ bei **Betrieb der Layer** „Vorsichtig, ohne Tiefenbild“ wählen und iRacing neu starten. Bleibt es schwarz, „Nur laden, nichts anzeigen“ probieren. Danach bitte den Bericht schicken: Er zeigt, bei welchem Schritt es hängt. |
 | Trotzdem schwarz | Die eigene OpenXR-Layer von Ultraleap abschalten. Der VR-Assistent braucht sie nicht, im Reiter „Einrichten“ steht, ob sie an ist. |
 | Die Anleitung steht auf dem Kopf | Bis 0.11.1: iRacing gibt sein Cockpit in gekippten Achsen ab. Ab 0.11.2 richtet das Programm sie auf. Danach mit Strg+Alt+K neu kalibrieren. |
+| Der Sensor verliert die Hände oft | Den eigenständigen [Hand-Stabilisator](src/stabil/README.md) daneben laufen lassen. Er beruhigt die Hände und füllt Lücken, der VR-Assistent übernimmt sie von selbst. |
 | Keine Hände im Rennen | Status „Hände in iRacing“ lesen, Einzelheiten stehen im Bericht (Reiter „Einrichten“) |
 
 ## Handschuhe, Ärmel und Schatten

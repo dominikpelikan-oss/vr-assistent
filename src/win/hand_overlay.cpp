@@ -131,7 +131,10 @@ void HandOverlay::takeSample(const HandFrame& frame, const Pose& head, float dt)
     SteerSample sample;
     sample.head = head;
     const Hand* hands[2] = {};
-    for (int i = 0; i < frame.count; ++i) hands[frame.hands[i].left ? 0 : 1] = &frame.hands[i];
+    for (int i = 0; i < frame.count; ++i) {
+        // Was nicht gemessen ist, taugt nicht zum Kalibrieren.
+        if (frame.hands[i].confidence > 0.9f) hands[frame.hands[i].left ? 0 : 1] = &frame.hands[i];
+    }
     for (int side = 0; side < 2; ++side) {
         sample.hands[side].grip = m_grips[side].update(hands[side], dt);
         if (hands[side]) sample.hands[side].point = handFrame(*hands[side]).p;

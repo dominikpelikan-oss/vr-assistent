@@ -12,6 +12,7 @@
 #include "core/grip.h"
 #include "core/hand.h"
 #include "core/hand_mesh.h"
+#include "core/hand_steady.h"
 #include "core/ini.h"
 #include "core/holo_window.h"
 #include "core/light.h"
@@ -505,6 +506,120 @@ static void testCalibration() {
     const Hand fist = test::curled(-0.62f, -0.25f), open = test::curled(-0.1f, 0);
     CHECK(grip.update(&open, 0.01f) == 0 && grip.update(&fist, 0.01f) == 1 && grip.update(nullptr, 0.05f) == 0);
     CHECK(grip.update(&fist, 0.01f) == 1 && grip.update(&open, 0.01f) == 0 && grip.update(&fist, 0.01f) == 2);
+}
+
+// Ein Sensor mit Schwächen an der Brille: zittert, verliert Hände, dreht sie um und verwechselt sie.
+struct ShakySensor {
+    uint32_t seed = 11;
+    float lost[2] = {}, odd[2] = {}, swapped = 0;
+    bool faults = true;
+    float next() {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.0f;
+    }
+    float bell() { return (next() + next() + next() + next() - 2) * 1.73f; }
+    Vec3 shake(float size) { return Vec3{bell(), bell(), bell()} * size; }
+
+    // Beide Hände am Lenkrad. Von 12 bis 16 s greift die rechte zur Mittelkonsole und zurück.
+    static Hand truth(int side, double t) {
+        const Pose sensor = test::lookingHead(t) * sensorPose(test::rigMount());
+        const Pose wheel = realWheelPose(test::rigWheel()) * Pose{axisAngle({0, 0, 1}, test::steeringAt(t)), {}};
+        const float away = side == 1 && t > 12 && t < 16 ? 0.5f - 0.5f * std::cos(static_cast<float>(t - 12) * kPi / 2) : 0;
+        Hand h = transformHand(wheel, test::handAtWheel(test::curled(-0.62f + 0.5f * away, -0.25f), side == 0, 0, {}));
+        for (auto& finger : h.joints) {
+            for (Vec3& j : finger) j = j + Vec3{0.18f, -0.12f, 0.1f} * away;
+        }
+        for (Vec3* v : {&h.palm, &h.wrist, &h.elbow}) *v = *v + Vec3{0.18f, -0.12f, 0.1f} * away;
+        return transformHand(inverse(sensor), h);
+    }
+    HandFrame measure(double t, float dt) {
+        HandFrame out;
+        swapped = faults && swapped <= 0 && next() < 0.15f * dt ? 0.1f : swapped - dt;
+        for (int side = 0; side < 2; ++side) {
+            if (faults && lost[side] <= 0 && next() < 0.9f * dt) lost[side] = 0.03f + 0.6f * next() * next();
+            if (faults && odd[side] <= 0 && next() < 0.6f * dt) odd[side] = 0.01f + 0.07f * next();
+            lost[side] -= dt, odd[side] -= dt;
+            Hand h = truth(side, t);
+            if (lost[side] > 0) continue;
+            const Pose frame = handFrame(h);
+            h = transformHand(Pose{axisAngle(shake(1), radians(1.5f) * bell()), frame.p + shake(0.002f)} * Pose{{}, -frame.p}, h);
+            for (auto& finger : h.joints) {
+                for (Vec3& j : finger) j = j + shake(0.0012f);
+            }
+            h.elbow = h.elbow + shake(0.01f);
+            if (odd[side] > 0) {  // Handfläche nach oben geklappt
+                const Hand turned = transformHand({axisAngle(h.wrist - h.elbow, 2.6f), {}}, h);
+                const Vec3 back = h.wrist - turned.wrist;
+                h = transformHand({{}, back}, turned);
+            }
+            out.hands[out.count++] = h;
+        }
+        if (swapped > 0 && out.count == 1) out.hands[0].left = !out.hands[0].left;
+        return out;
+    }
+};
+
+static void testSteady() {
+    struct Score {
+        int there = 0, count = 0;
+        std::vector<float> off, jolt;
+        float share(float part, std::vector<float> v) const {
+            std::sort(v.begin(), v.end());
+            return v.empty() ? 0 : v[static_cast<size_t>(part * static_cast<float>(v.size() - 1))] * 1000;
+        }
+    };
+    for (const bool faults : {false, true}) {
+        ShakySensor sensor;
+        sensor.faults = faults;
+        HandSteady steady;
+        Score raw, calm;
+        constexpr float dt = 1 / 90.0f;
+        bool finite = true;
+        Vec3 before[2][2], real[2];
+        bool had[2][2] = {};
+        int kinds[4] = {};
+        for (int i = 0; i < 90 * 60; ++i) {
+            const double t = i * static_cast<double>(dt);
+            const HandFrame frame = sensor.measure(t, dt);
+            steady.update(frame, dt);
+            for (int side = 0; side < 2; ++side) {
+                const Vec3 truth = ShakySensor::truth(side, t).joints[1][3];  // Zeigefinger: zeigt auch Fehler der Haltung
+                const SteadyHand& s = steady.hand(side);
+                ++kinds[static_cast<int>(s.source)];
+                const Hand* shown[2] = {nullptr, s.source == HandSource::None ? nullptr : &s.hand};
+                for (int n = 0; n < frame.count; ++n) {
+                    if (frame.hands[n].left == (side == 0)) shown[0] = &frame.hands[n];
+                }
+                for (int k = 0; k < 2; ++k) {
+                    Score& score = k ? calm : raw;
+                    ++score.count;
+                    if (shown[k]) {
+                        ++score.there;
+                        const Vec3 p = shown[k]->joints[1][3];
+                        finite &= std::isfinite(p.x + p.y + p.z);
+                        score.off.push_back(length(p - truth));
+                        if (had[k][side]) score.jolt.push_back(length((p - before[k][side]) - (truth - real[side])));
+                        before[k][side] = p;
+                    }
+                    had[k][side] = shown[k] != nullptr;
+                }
+                real[side] = truth;
+            }
+        }
+        for (const Score* s : {&raw, &calm}) {
+            std::printf("%s, %s: da %.1f %%, daneben %.1f / %.1f / %.0f mm, Ruck %.2f / %.1f / %.0f mm (Mitte / 99 %% / Höchstwert)\n", faults ? "Mit Aussetzern" : "Nur Zittern",
+                        s == &raw ? "Sensor" : "beruhigt", 100.0f * static_cast<float>(s->there) / static_cast<float>(s->count), s->share(0.5f, s->off), s->share(0.99f, s->off),
+                        s->share(1, s->off), s->share(0.5f, s->jolt), s->share(0.99f, s->jolt), s->share(1, s->jolt));
+        }
+        std::printf("  fehlt %d, gemessen %d, nach Unterarm %d, überbrückt %d\n", kinds[0], kinds[1], kinds[2], kinds[3]);
+        CHECK(finite);
+        CHECK(calm.share(0.5f, calm.jolt) < 0.5f * raw.share(0.5f, raw.jolt));
+        CHECK(calm.share(0.5f, calm.off) < raw.share(0.5f, raw.off));
+        if (faults) {
+            CHECK(calm.there > calm.count * 99 / 100 && raw.there < raw.count * 92 / 100);
+            CHECK(calm.share(0.99f, calm.off) < 40 && calm.share(0.99f, calm.jolt) < 8);
+        }
+    }
 }
 
 static void testIni() {
@@ -1322,6 +1437,7 @@ int main() {
     testIni();
     testLight();
     testUpright();
+    testSteady();
     testCalibration();
     testShifts();
     testDriverHand();

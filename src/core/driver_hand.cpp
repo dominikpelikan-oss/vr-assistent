@@ -26,7 +26,8 @@ void aimArm(Hand& h, Vec3 elbow, float len) {
     h.elbow = h.wrist + arm * len;
 }
 
-// Übergang zwischen zwei Haltungen, bei dem die Hand ihre Maße behält.
+}  // namespace
+
 Hand blendHands(const Hand& a, const Hand& b, float t) {
     const Pose frameA = handFrame(a), frameB = handFrame(b);
     const Hand from = transformHand(inverse(frameA), a), to = transformHand(inverse(frameB), b);
@@ -50,6 +51,8 @@ Hand blendHands(const Hand& a, const Hand& b, float t) {
     out.elbow = out.wrist + normalizeOr(lerp(normalizeOr(armA, {}), normalizeOr(armB, {}), t), {0, -1, 0}) * (lenA + (lenB - lenA) * t);
     return out;
 }
+
+namespace {
 
 // Haltung der einen Hand mit den Maßen der anderen.
 Hand withMeasures(const Hand& posture, const Hand& own) {

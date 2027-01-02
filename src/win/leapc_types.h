@@ -35,6 +35,20 @@ struct LeapTrackingEvent {
     const LeapHand* hands;
     float framerate;
 };
+struct LeapDeviceRef {
+    void* handle;
+    uint32_t id;
+};
+struct LeapDeviceEvent {
+    uint32_t flags;
+    LeapDeviceRef device;
+    uint32_t status;
+};
+struct LeapConnectionConfig {
+    uint32_t size, flags;
+    const char* serverNamespace;
+    int32_t trackingOrigin;  // erst ab 5.12
+};
 struct LeapMessage {
     uint32_t size;
     int32_t type;
@@ -49,6 +63,8 @@ static_assert(sizeof(LeapPalm) == 80);
 static_assert(sizeof(LeapHand) == 1084);
 static_assert(sizeof(LeapTrackingEvent) == 48);
 static_assert(sizeof(LeapMessage) == 20);
+static_assert(sizeof(LeapDeviceEvent) == 20);
+static_assert(sizeof(LeapConnectionConfig) == 20);
 
 enum LeapEventType : int32_t {
     kLeapConnection = 1,

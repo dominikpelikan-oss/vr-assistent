@@ -15,10 +15,13 @@ namespace {
 
 std::mutex g_logMutex;
 FILE* g_log = nullptr;
+const wchar_t* g_folderName = L"VR-Assistent";
 
 std::filesystem::path configPath() { return dataFolder() / L"config.ini"; }
 
 }  // namespace
+
+void nameDataFolder(const wchar_t* name) { g_folderName = name; }
 
 std::filesystem::path dataFolder() {
     static const std::filesystem::path folder = [] {
@@ -26,7 +29,7 @@ std::filesystem::path dataFolder() {
         std::filesystem::path p;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &raw))) p = raw;
         CoTaskMemFree(raw);
-        p /= L"VR-Assistent";
+        p /= g_folderName;
         std::error_code ec;
         std::filesystem::create_directories(p, ec);
         return p;

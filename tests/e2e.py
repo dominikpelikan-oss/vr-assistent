@@ -218,6 +218,29 @@ if wanted("vorsichtig"):
         check(("Sitzung läuft" in log) == (mode == 1), f"{name}: Protokoll passt")
         print(*("          " + l[11:] for l in log.splitlines()), sep="\n")
 
+if wanted("stabil"):
+    print("Hand-Stabilisator, ein eigenes Programm")
+    (out / "hinweise.txt").unlink(missing_ok=True)
+    (app_data / "layer.log").unlink(missing_ok=True)
+    (out / "halt").unlink(missing_ok=True)
+    # Ausgeblendet werden die Hände trotzdem gelesen, und ohne Grafikkarte geht es so viel schneller.
+    configure(config + "hands_enabled = 0\n")
+    helper = start(build / "bin" / "Hand-Stabilisator.exe", LEAP_FLICKER="1")
+    check(wait_for(lambda: "hand_on_object" in read(out / "hinweise.txt"), 20), f"bittet Ultraleap um den Modus für haltende Hände ({read(out / 'hinweise.txt').strip()})")
+    run(tests / "stream_check.exe", win(out / "strom.txt"), LEAP_FLICKER="1")
+    stream = [float(n) for n in re.findall(r"[\d.]+", read(out / "strom.txt"))]
+    print("          " + read(out / "strom.txt").strip())
+    check(len(stream) == 6 and stream[0] > 200 and stream[1] >= 0.97 * stream[0], "liefert beide Hände, obwohl der Sensor jede fast ein Fünftel der Zeit verliert")
+    check(len(stream) == 6 and stream[4] > 0.1 * stream[0] and stream[5] < 25, "füllt die Lücken ohne Sprünge")
+    (out / "stabil.txt").unlink(missing_ok=True)
+    sim = start(tests / "iRacingSim64DX11.exe", 100000, win(out / "stabil.txt"), MOCK_NAME="stabil", SIM_STOP=win(out / "halt"), SIM_LOADING_MS="3000", SIM_CAR="bmwm4gt3", LEAP_FLICKER="1")
+    check(wait_for(lambda: "kommen vom Hand-Stabilisator" in read(app_data / "layer.log"), 40), "die Layer in iRacing übernimmt seine Hände")
+    time.sleep(2)
+    stop(helper, "Hand-Stabilisator.exe")
+    check(wait_for(lambda: "kommen wieder direkt vom Sensor" in read(app_data / "layer.log"), 20), "und liest den Sensor wieder selbst, wenn er beendet wird")
+    (out / "halt").write_text("")
+    check(sim.wait(60) == 0 and "VERSTOSS" not in read(out / "stabil_laufzeit.log"), "das Rennen läuft dabei fehlerfrei weiter")
+
 if wanted("verloren"):
     print("Sensor verliert die Hände, dann wird geschaltet")
     configure(config)

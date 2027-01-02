@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(VrAssistent VERSION 0.11.2 LANGUAGES C CXX)
+project(VrAssistent VERSION 0.12.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,6 +28,7 @@ add_library(core STATIC
     src/core/grip.cpp
     src/core/hand.cpp
     src/core/hand_mesh.cpp
+    src/core/hand_steady.cpp
     src/core/holo_window.cpp
     src/core/light.cpp
     src/core/pad.cpp
@@ -132,6 +133,17 @@ add_version_info(app 1 "VR-Assistent")
 add_custom_command(TARGET app POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${CMAKE_CURRENT_SOURCE_DIR}/res/VrAssistentLayer.json $<TARGET_FILE_DIR:app>)
 
+# --- Hand-Stabilisator: eigenständig, hilft jedem Programm, das Hände von Ultraleap liest -----------
+add_executable(stabil WIN32 src/stabil/main.cpp src/stabil/sensor_hints.cpp src/stabil/stabil.rc)
+target_link_libraries(stabil PRIVATE vrwin comctl32)
+set_target_properties(stabil PROPERTIES OUTPUT_NAME Hand-Stabilisator)
+if(MSVC)
+    target_link_options(stabil PRIVATE /MANIFEST:NO)
+endif()
+add_version_info(stabil 1 "Hand-Stabilisator")
+install(TARGETS stabil RUNTIME DESTINATION . COMPONENT stabilisator)
+install(FILES src/stabil/hand_stream.h src/stabil/README.md DESTINATION . COMPONENT stabilisator)
+
 # --- Paket: cmake --install <build> --component paket --prefix <Ziel> ---------------------------
 install(TARGETS app layer RUNTIME DESTINATION . COMPONENT paket)
 install(FILES res/VrAssistentLayer.json README.md DESTINATION . COMPONENT paket)
@@ -149,13 +161,16 @@ if(VRA_BUILD_TESTS)
     add_executable(fake_sim tests/fake_sim.cpp)
     target_link_libraries(fake_sim PRIVATE vrwin OpenXR::openxr_loader advapi32)
     set_target_properties(fake_sim PROPERTIES OUTPUT_NAME iRacingSim64DX11)
+    add_executable(stream_check tests/stream_check.cpp)
+    target_compile_definitions(stream_check PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(fake_leapc PRIVATE _CRT_SECURE_NO_WARNINGS)
     add_executable(fake_ui WIN32 tests/fake_ui.cpp)
     target_link_libraries(fake_ui PRIVATE user32 gdi32)
     target_compile_definitions(fake_ui PRIVATE UNICODE _UNICODE)
     set_target_properties(fake_ui PROPERTIES OUTPUT_NAME iRacingUI)
     add_executable(hand_preview tests/hand_preview.cpp ${CMAKE_CURRENT_BINARY_DIR}/glove.rc)
     target_link_libraries(hand_preview PRIVATE vrwin)
-    set_target_properties(mock_runtime fake_leapc fake_sim fake_ui hand_preview PROPERTIES
+    set_target_properties(mock_runtime fake_leapc fake_sim stream_check fake_ui hand_preview PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${VRA_TEST_DIRECTORY})
     add_custom_command(TARGET mock_runtime POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/mock_runtime.json $<TARGET_FILE_DIR:mock_runtime>)

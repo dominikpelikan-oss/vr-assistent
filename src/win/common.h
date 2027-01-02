@@ -23,6 +23,8 @@ using ComPtr = Microsoft::WRL::ComPtr<T>;
 
 // %LOCALAPPDATA%\VR-Assistent (wird bei Bedarf angelegt)
 std::filesystem::path dataFolder();
+// Anderer Name statt VR-Assistent, für eigenständige Programme. Vor dem ersten dataFolder() aufrufen.
+void nameDataFolder(const wchar_t* name);
 
 // Öffnet <dataFolder>\<name>; vorher sind logLine-Aufrufe wirkungslos.
 void openLog(const wchar_t* name);

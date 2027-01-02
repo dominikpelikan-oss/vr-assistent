@@ -107,6 +107,9 @@ Hand restingHand(const WheelShape& shape, float scale, bool left, const Hand* ow
 // Hand, die mit dem Zeigefinger eine Taste drückt. own: Maße der echten Hand, elbow: von dort kommt der Arm.
 Hand pressingHand(bool left, const Hand* own, const KeyPress& press, Vec3 elbow);
 
+// Übergang zwischen zwei Haltungen, bei dem die Hand ihre Maße behält.
+Hand blendHands(const Hand& a, const Hand& b, float t);
+
 // Hand mit gebeugten Fingern (Winkel je Gelenk, Radiant, negativ = zur Handfläche) und ihr Spiegelbild.
 Hand curledHand(float fingers, float thumb);
 Hand mirroredHand(Hand h);
